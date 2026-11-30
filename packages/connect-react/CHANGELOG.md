@@ -1,5 +1,32 @@
 # @klever/connect-react
 
+## 0.1.11
+
+### Patch Changes
+
+- 8a486a1: chore(deps): refresh dev dependencies to clear audit advisories
+  
+  Published bundles are now built with tsup 8.5.1 and its updated esbuild. Vite,
+  Vitest, ESLint and typescript-eslint were refreshed to clear dependency audit
+  advisories. Runtime dependencies and public APIs are unchanged.
+- Updated dependencies [2ff1ee2]
+- Updated dependencies [30405a8]
+- Updated dependencies [2bb1ee0]
+- Updated dependencies [2bb1ee0]
+- Updated dependencies [bffeb35]
+- Updated dependencies [357ec7a]
+- Updated dependencies [2bb1ee0]
+- Updated dependencies [dc17992]
+- Updated dependencies [a4111ab]
+- Updated dependencies [999e824]
+- Updated dependencies [8a486a1]
+  - @klever/connect-transactions@0.2.0
+  - @klever/connect-provider@0.3.0
+  - @klever/connect-contracts@0.2.5
+  - @klever/connect-wallet@0.2.5
+  - @klever/connect@0.1.10
+  - @klever/connect-core@0.1.5
+
 ## 0.1.10
 
 ### Patch Changes
