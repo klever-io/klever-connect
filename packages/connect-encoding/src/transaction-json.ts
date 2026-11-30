@@ -64,9 +64,10 @@ export function normalizeTransactionJSON(json: { [k: string]: unknown }): {
  *
  * @param bytes - A protobuf-encoded transaction, as `Transaction.toBytes()` returns
  * @returns The transaction as the JSON object `/transaction/broadcast` accepts
- * @throws {Error} If the bytes are not a protobuf transaction, have no `RawData`, or
- *   have a `RawData` that re-encodes to different bytes (such as a field this SDK's
- *   proto doesn't know), since the node would then not receive what was signed
+ * @throws {Error} If the bytes are not a protobuf transaction or have a malformed
+ *   envelope (such as `RawData` twice), have no `RawData`, or have a `RawData` that
+ *   re-encodes to different bytes (such as a field this SDK's proto doesn't know),
+ *   since the node would then not receive what was signed
  */
 export function transactionBytesToJSON(bytes: Uint8Array): { [k: string]: unknown } {
   let decoded: protoTypes.proto.Transaction
@@ -87,7 +88,15 @@ export function transactionBytesToJSON(bytes: Uint8Array): { [k: string]: unknow
   // doesn't say why, so rebuild RawData the way the node does and compare.
   const signed = rawDataBytes(bytes)
   const canonical = signed === undefined ? undefined : canonicalRawData(signed)
-  if (signed === undefined || canonical === undefined || !bytesEqual(signed, canonical)) {
+  if (signed === undefined || canonical === undefined) {
+    // No SDK version accepts these bytes and re-signing doesn't fix them, so
+    // don't send the caller to either
+    throw new Error(
+      'Bytes are not a valid encoded transaction: malformed envelope (duplicate RawData, ' +
+        'wrong wire type, mismatched group, or a length past its field)',
+    )
+  }
+  if (!bytesEqual(signed, canonical)) {
     throw new Error(
       "Encoded transaction's RawData would not reach the node as it was signed: it has fields " +
         'this SDK does not know, or values the node encodes differently; update ' +

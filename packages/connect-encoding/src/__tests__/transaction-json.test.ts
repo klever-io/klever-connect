@@ -230,14 +230,24 @@ describe('transactionBytesToJSON', () => {
     const bytes = new Uint8Array(Buffer.from(hex, 'hex'))
 
     expect(() => transactionBytesToJSON(bytes)).toThrow(
-      /not a valid encoded transaction|would not reach the node/,
+      /not a valid encoded transaction: malformed envelope/,
     )
   })
 
-  it('should reject RawData that appears twice', () => {
+  it('should reject RawData that appears twice as a malformed envelope', () => {
     const bytes = concat(lengthDelimited(1, rawBytes), lengthDelimited(1, rawBytes))
 
-    expect(() => transactionBytesToJSON(bytes)).toThrow('would not reach the node as it was signed')
+    expect(() => transactionBytesToJSON(bytes)).toThrow('malformed envelope')
+  })
+
+  it('should not tell the caller to update or re-sign two joined transactions', () => {
+    // Two valid encoded transactions joined, as building hex in a loop can do
+    const one = concat(lengthDelimited(1, rawBytes), signature)
+
+    expect(() => transactionBytesToJSON(concat(one, one))).toThrow(
+      /^Bytes are not a valid encoded transaction: malformed envelope/,
+    )
+    expect(() => transactionBytesToJSON(concat(one, one))).not.toThrow(/re-sign/)
   })
 
   it('should reject a transaction without RawData', () => {
