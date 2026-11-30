@@ -2,14 +2,19 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { KleverProvider } from '../provider'
 import { NETWORKS } from '../networks'
 import { TransactionStatus, type IAccount, type ITransactionResponse } from '../types/api-types'
-import type { KleverAddress, TransactionHash } from '@klever/connect-core'
+import type { BlockHash, KleverAddress, TransactionHash } from '@klever/connect-core'
+import type { BuildTransactionRequest } from '../types/types'
+import { Transaction as ProtoTransaction } from '@klever/connect-encoding'
+import { runInNewContext } from 'node:vm'
 
 // Mock the HttpClient
 vi.mock('../http-client', () => ({
-  HttpClient: vi.fn().mockImplementation(() => ({
-    get: vi.fn(),
-    post: vi.fn(),
-  })),
+  HttpClient: vi.fn().mockImplementation(function () {
+    return {
+      get: vi.fn(),
+      post: vi.fn(),
+    }
+  }),
 }))
 
 describe('KleverProvider', () => {
@@ -150,7 +155,7 @@ describe('KleverProvider', () => {
       assets: [
         { assetId: 'KLV', balance: 1000000n },
         { assetId: 'KDA-123', balance: 500000n },
-      ],
+      ] as unknown as IAccount['assets'],
     }
 
     beforeEach(() => {
@@ -175,6 +180,8 @@ describe('KleverProvider', () => {
 
   describe('getTransaction', () => {
     const mockTxHash = '0x123abc'
+    const validAddress =
+      'klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5' as KleverAddress
     const mockTxResponse = {
       error: null,
       data: {
@@ -185,6 +192,269 @@ describe('KleverProvider', () => {
         },
       },
     }
+
+    it('should fetch transactions with filters and pagination', async () => {
+      const mockGet = vi.fn().mockResolvedValue({
+        error: '',
+        code: 'successful',
+        data: {
+          transactions: [
+            {
+              hash: '0xaaa',
+              blockNum: 10,
+              sender: validAddress,
+              nonce: 1,
+              timestamp: 1,
+              kAppFee: 0,
+              bandwidthFee: 0,
+              totalFee: 0,
+              status: TransactionStatus.Success,
+              version: 1,
+              chainID: '109',
+              signature: [],
+              receipts: [],
+            },
+          ],
+        },
+        pagination: {
+          self: 1,
+          next: 1,
+          previous: 1,
+          perPage: 25,
+          totalPages: 1,
+          totalRecords: 1,
+        },
+      })
+      // @ts-expect-error - accessing private property for testing
+      provider.apiClient.get = mockGet
+
+      const result = await provider.getTransactions(validAddress, {
+        page: 1,
+        limit: 25,
+        type: 'Transfer',
+        status: 'success',
+        asset: 'KLV',
+        nonce: 1,
+        blockNum: 10,
+        role: 'sender',
+        startDate: '2026-01-01',
+        endDate: '2026-01-31',
+        orderId: '42',
+        marketplaceId: '7',
+        orderBy: 'asc',
+        withResults: true,
+        withInternal: true,
+      })
+
+      expect(mockGet).toHaveBeenCalledWith(
+        '/v1.0/address/klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5/transactions?page=1&limit=25&type=Transfer&status=success&asset=KLV&nonce=1&blockNum=10&role=sender&startdate=2026-01-01&enddate=2026-01-31&orderid=42&marketplaceid=7&orderBy=asc&withResults=true&withInternal=true',
+      )
+      expect(result.transactions).toHaveLength(1)
+      expect(result.pagination).toEqual({ page: 1, limit: 25, total: 1 })
+    })
+
+    it('should throw error for invalid transactions role', async () => {
+      await expect(
+        provider.getTransactions(validAddress, {
+          role: 'invalid' as 'sender' | 'receiver',
+        }),
+      ).rejects.toThrow('Invalid role')
+    })
+
+    it('should throw error for invalid transactions orderBy', async () => {
+      await expect(
+        provider.getTransactions(validAddress, {
+          orderBy: 'invalid' as 'asc' | 'desc',
+        }),
+      ).rejects.toThrow('Invalid orderBy')
+    })
+
+    it('should throw error for invalid transactions page and limit', async () => {
+      await expect(
+        provider.getTransactions(validAddress, {
+          page: 0,
+        }),
+      ).rejects.toThrow('Invalid page')
+
+      await expect(
+        provider.getTransactions(validAddress, {
+          limit: 1.5,
+        }),
+      ).rejects.toThrow('Invalid limit')
+    })
+
+    it('should throw error for invalid transactions nonce and blockNum', async () => {
+      await expect(
+        provider.getTransactions(validAddress, {
+          nonce: -1,
+        }),
+      ).rejects.toThrow('Invalid nonce')
+
+      await expect(
+        provider.getTransactions(validAddress, {
+          blockNum: 1.5,
+        }),
+      ).rejects.toThrow('Invalid blockNum')
+    })
+
+    it('should allow zero nonce and blockNum filters', async () => {
+      const mockGet = vi.fn().mockResolvedValue({
+        error: '',
+        code: 'successful',
+        data: {
+          transactions: [],
+        },
+      })
+      // @ts-expect-error - accessing private property for testing
+      provider.apiClient.get = mockGet
+
+      await provider.getTransactions(validAddress, {
+        nonce: 0,
+        blockNum: 0,
+      })
+
+      expect(mockGet).toHaveBeenCalledWith(
+        '/v1.0/address/klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5/transactions?nonce=0&blockNum=0',
+      )
+    })
+
+    it('should return empty transactions with pagination metadata', async () => {
+      const mockGet = vi.fn().mockResolvedValue({
+        error: '',
+        code: 'successful',
+        data: {
+          transactions: [],
+        },
+        pagination: {
+          self: 2,
+          next: 2,
+          previous: 1,
+          perPage: 10,
+          totalPages: 1,
+          totalRecords: 0,
+        },
+      })
+      // @ts-expect-error - accessing private property for testing
+      provider.apiClient.get = mockGet
+
+      const result = await provider.getTransactions(validAddress, {
+        page: 2,
+        limit: 10,
+      })
+
+      expect(result.transactions).toEqual([])
+      expect(result.pagination).toEqual({ page: 2, limit: 10, total: 0 })
+    })
+
+    it('should handle transaction responses without pagination metadata', async () => {
+      const mockGet = vi.fn().mockResolvedValue({
+        error: '',
+        code: 'successful',
+        data: {
+          transactions: [
+            {
+              hash: '0xbbb',
+              blockNum: 12,
+              sender: validAddress,
+              nonce: 2,
+              timestamp: 2,
+              kAppFee: 0,
+              bandwidthFee: 0,
+              totalFee: 0,
+              status: TransactionStatus.Success,
+              version: 1,
+              chainID: '109',
+              signature: [],
+              receipts: [],
+            },
+          ],
+        },
+      })
+      // @ts-expect-error - accessing private property for testing
+      provider.apiClient.get = mockGet
+
+      const result = await provider.getTransactions(validAddress)
+
+      expect(result.transactions).toHaveLength(1)
+      expect(result.pagination).toBeUndefined()
+    })
+
+    it('should cache transactions by request key', async () => {
+      const mockGet = vi.fn().mockResolvedValue({
+        error: '',
+        code: 'successful',
+        data: {
+          transactions: [],
+        },
+      })
+      // @ts-expect-error - accessing private property for testing
+      provider.apiClient.get = mockGet
+
+      await provider.getTransactions(validAddress, { page: 1 })
+      await provider.getTransactions(validAddress, { page: 1 })
+
+      expect(mockGet).toHaveBeenCalledTimes(1)
+    })
+
+    it('should skip cached transactions when requested', async () => {
+      const mockGet = vi
+        .fn()
+        .mockResolvedValueOnce({
+          error: '',
+          code: 'successful',
+          data: {
+            transactions: [],
+          },
+        })
+        .mockResolvedValueOnce({
+          error: '',
+          code: 'successful',
+          data: {
+            transactions: [
+              {
+                hash: '0xccc',
+                blockNum: 13,
+                sender: validAddress,
+                nonce: 3,
+                timestamp: 3,
+                kAppFee: 0,
+                bandwidthFee: 0,
+                totalFee: 0,
+                status: TransactionStatus.Success,
+                version: 1,
+                chainID: '109',
+                signature: [],
+                receipts: [],
+              },
+            ],
+          },
+        })
+      // @ts-expect-error - accessing private property for testing
+      provider.apiClient.get = mockGet
+
+      await provider.getTransactions(validAddress, { page: 1 })
+      const result = await provider.getTransactions(validAddress, { page: 1, skipCache: true })
+
+      expect(result.transactions).toHaveLength(1)
+      expect(mockGet).toHaveBeenCalledTimes(2)
+    })
+
+    it('should wrap thrown transaction request errors as NetworkError', async () => {
+      const timeoutError = new Error('Request timed out')
+      const mockGet = vi.fn().mockRejectedValue(timeoutError)
+      // @ts-expect-error - accessing private property for testing
+      provider.apiClient.get = mockGet
+
+      await expect(provider.getTransactions(validAddress)).rejects.toMatchObject({
+        name: 'NetworkError',
+        message: 'Failed to fetch transactions: Request timed out',
+        details: {
+          address: validAddress,
+          endpoint: `/v1.0/address/${validAddress}/transactions`,
+          originalError: timeoutError,
+        },
+      })
+    })
 
     it('should fetch transaction data', async () => {
       const mockGet = vi.fn().mockResolvedValue(mockTxResponse)
@@ -282,7 +552,7 @@ describe('KleverProvider', () => {
   })
 
   describe('broadcastTransaction', () => {
-    const mockTxData = { tx: '0xaabbcc' }
+    const mockTxData = { RawData: { Nonce: 1 } }
     const mockResponse = {
       error: null,
       code: 0,
@@ -352,7 +622,11 @@ describe('KleverProvider', () => {
   })
 
   describe('broadcastTransactions', () => {
-    const mockTxs = [{ tx: '0xaabbcc' }, { tx: '0xddeeff' }, { tx: '0x112233' }]
+    const mockTxs = [
+      { RawData: { Nonce: 1 } },
+      { RawData: { Nonce: 2 } },
+      { RawData: { Nonce: 3 } },
+    ]
     const mockResponse = {
       error: null,
       code: 0,
@@ -508,44 +782,221 @@ describe('KleverProvider', () => {
   })
 
   describe('sendRawTransaction', () => {
-    it('should send raw transaction as hex string', async () => {
-      const mockHash = '0x123abc' as TransactionHash
-      const mockBroadcast = vi.spyOn(provider, 'broadcastTransaction').mockResolvedValue({
-        hash: mockHash,
-      })
+    // A real signed transaction with every converted field set: int64 fields,
+    // a nested KDAFee.Amount, contracts and a signature. The transfer leaves its
+    // Type 0 out, as the node and every signer encode it: an explicit zero
+    // isn't what the node hashes, so the hex and bytes paths refuse it.
+    const fixture = ProtoTransaction.fromObject({
+      RawData: {
+        Nonce: 42,
+        Sender: new Uint8Array(32).fill(1),
+        Contract: [
+          {
+            Parameter: {
+              type_url: 'type.googleapis.com/proto.TransferContract',
+              value: new Uint8Array([10, 3, 75, 76, 86]),
+            },
+          },
+          {
+            Type: 63,
+            Parameter: {
+              type_url: 'type.googleapis.com/proto.SmartContract',
+              value: new Uint8Array([9, 8, 7]),
+            },
+          },
+        ],
+        PermissionID: 2,
+        Data: [new Uint8Array([1, 2])],
+        KAppFee: 500000,
+        BandwidthFee: 100000,
+        ChainID: new Uint8Array([49, 48, 57]),
+        KDAFee: { KDA: new Uint8Array([75, 70, 73]), Amount: 1234567 },
+      },
+      Signature: [new Uint8Array(64).fill(7)],
+    })
+    const fixtureBytes = ProtoTransaction.encode(fixture).finish()
+    const fixtureHex = Array.from(fixtureBytes, (b) => b.toString(16).padStart(2, '0')).join('')
+    // What the node expects: bytes as base64, int64s and contract types as numbers.
+    const expectedBody = {
+      RawData: {
+        Nonce: 42,
+        Sender: 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=',
+        Contract: [
+          {
+            Parameter: {
+              type_url: 'type.googleapis.com/proto.TransferContract',
+              value: 'CgNLTFY=',
+            },
+          },
+          {
+            Type: 63,
+            Parameter: { type_url: 'type.googleapis.com/proto.SmartContract', value: 'CQgH' },
+          },
+        ],
+        PermissionID: 2,
+        Data: ['AQI='],
+        KAppFee: 500000,
+        BandwidthFee: 100000,
+        ChainID: 'MTA5',
+        KDAFee: { KDA: 'S0ZJ', Amount: 1234567 },
+      },
+      Signature: [
+        'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==',
+      ],
+    }
 
-      const txData = '0xaabbcc'
-      const hash = await provider.sendRawTransaction(txData)
-
-      expect(hash).toBe(mockHash)
-      // sendRawTransaction converts hex to Uint8Array before calling broadcastTransaction
-      expect(mockBroadcast).toHaveBeenCalledWith(expect.any(Uint8Array))
+    let mockPost: ReturnType<typeof vi.fn>
+    beforeEach(() => {
+      mockPost = vi.fn().mockResolvedValue({ data: { txsHashes: ['hash'] } })
+      // @ts-expect-error - accessing private property for testing
+      provider.nodeClient.post = mockPost
     })
 
-    it('should send raw transaction as Uint8Array', async () => {
-      const mockHash = '0x123abc' as TransactionHash
-      const mockBroadcast = vi.spyOn(provider, 'broadcastTransaction').mockResolvedValue({
-        hash: mockHash,
-      })
+    /** The transactions as the HTTP client will serialize them. */
+    const sentTxs = (): unknown[] =>
+      JSON.parse(JSON.stringify(mockPost.mock.calls[0]?.[1])).txs as unknown[]
 
-      const txData = new Uint8Array([0xaa, 0xbb, 0xcc])
-      const hash = await provider.sendRawTransaction(txData)
+    it.each([
+      ['a hex string', () => fixtureHex],
+      ['a 0x hex string', () => '0x' + fixtureHex],
+      ['a 0X hex string', () => '0X' + fixtureHex],
+      ['bytes', () => fixtureBytes],
+      ['a proto-shaped object', () => ProtoTransaction.toObject(fixture)],
+      // base64 bytes, so no Uint8Array, and 64-bit fields as bigints
+      [
+        'toObject() output with base64 bytes and default longs',
+        () => ProtoTransaction.toObject(fixture, { bytes: String, enums: String }),
+      ],
+      // protobuf.js JSON: int64s as strings and contract types as enum names
+      ['a proto Transaction instance', () => fixture],
+      ['a JSON string of a proto instance', () => JSON.stringify(fixture)],
+      ['a JSON object', () => JSON.parse(JSON.stringify(expectedBody))],
+      ['a JSON string', () => JSON.stringify(expectedBody)],
+    ])('should send %s to the node as the transaction JSON', async (_, input) => {
+      const hash = await provider.sendRawTransaction(input())
 
-      expect(hash).toBe(mockHash)
-      expect(mockBroadcast).toHaveBeenCalledWith(txData)
+      expect(hash).toBe('hash')
+      expect(mockPost).toHaveBeenCalledWith('/transaction/broadcast', expect.anything())
+      // Regression: bytes used to reach the node as {"0":10,"1":32,...}
+      expect(sentTxs()).toEqual([expectedBody])
     })
 
-    it('should send raw transaction as JSON string', async () => {
-      const mockHash = '0x123abc' as TransactionHash
-      const mockBroadcast = vi.spyOn(provider, 'broadcastTransaction').mockResolvedValue({
-        hash: mockHash,
-      })
+    it.each([
+      ['broadcastTransaction', (p: KleverProvider, tx: unknown) => p.broadcastTransaction(tx)],
+      ['sendTransaction', (p: KleverProvider, tx: unknown) => p.sendTransaction(tx)],
+      ['broadcastTransactions', (p: KleverProvider, tx: unknown) => p.broadcastTransactions([tx])],
+    ])('should normalize hex and bytes passed to %s directly', async (_, send) => {
+      await send(provider, fixtureHex)
+      await send(provider, fixtureBytes)
 
-      const txData = JSON.stringify({ tx: 'data' })
-      const hash = await provider.sendRawTransaction(txData)
+      for (const call of mockPost.mock.calls) {
+        const body = JSON.parse(JSON.stringify(call[1])) as { txs: unknown[] }
+        expect(body.txs).toEqual([expectedBody])
+      }
+      expect(mockPost).toHaveBeenCalledTimes(2)
+    })
 
-      expect(hash).toBe(mockHash)
-      expect(mockBroadcast).toHaveBeenCalledWith({ tx: 'data' })
+    it('should not mutate a JSON object the caller passed in', async () => {
+      const input = { RawData: { Nonce: '42' } }
+      await provider.sendRawTransaction(input)
+      expect(input.RawData.Nonce).toBe('42')
+      expect(sentTxs()).toEqual([{ RawData: { Nonce: 42 } }])
+    })
+
+    it('should decode bytes from another realm', async () => {
+      // instanceof Uint8Array is false for these (iframe, vm, jsdom)
+      const foreign = runInNewContext('new Uint8Array(src)', { src: Array.from(fixtureBytes) })
+      expect(foreign instanceof Uint8Array).toBe(false)
+
+      await provider.sendRawTransaction(foreign)
+      expect(sentTxs()).toEqual([expectedBody])
+    })
+
+    it('should convert a proto-shaped object holding bytes from another realm', async () => {
+      const foreign = runInNewContext('new Uint8Array(32).fill(1)')
+      // Every other byte field is base64, so the foreign Sender is the only bytes value.
+      const json = JSON.parse(JSON.stringify(expectedBody)) as { RawData: { [k: string]: unknown } }
+      const tx = { ...json, RawData: { ...json.RawData, Sender: foreign } }
+
+      await provider.sendRawTransaction(tx)
+      expect(sentTxs()).toEqual([expectedBody])
+    })
+
+    it('should send a Buffer as bytes', async () => {
+      await provider.sendRawTransaction(Buffer.from(fixtureBytes))
+      expect(sentTxs()).toEqual([expectedBody])
+    })
+
+    it.each([
+      ['a number', 5],
+      ['null', null],
+      ['undefined', undefined],
+      ['a boolean', true],
+      ['an object without RawData', { tx: 'data' }],
+      ['a JSON string without RawData', JSON.stringify({ tx: 'data' })],
+      ['a JSON array string', '[1,2]'],
+      ['a number array', [10, 32, 1]],
+      ['an ArrayBuffer', new ArrayBuffer(4)],
+      ['an object whose RawData is not an object', { RawData: 'x' }],
+      ['an object whose toJSON() has no RawData', { toJSON: () => ({ tx: 'data' }) }],
+    ])('should reject %s before posting', async (_, input) => {
+      await expect(provider.sendRawTransaction(input)).rejects.toThrow(/Invalid transaction data/)
+      expect(mockPost).not.toHaveBeenCalled()
+    })
+
+    it('should reject a malformed int64 field before posting', async () => {
+      await expect(provider.sendRawTransaction({ RawData: { Nonce: '0x10' } })).rejects.toThrow(
+        'Invalid transaction data: Invalid Nonce value',
+      )
+      expect(mockPost).not.toHaveBeenCalled()
+    })
+
+    it('should leave every nested part of the caller object unchanged', async () => {
+      const input = {
+        RawData: {
+          Nonce: '42',
+          KDAFee: { KDA: 'S0ZJ', Amount: '7' },
+          Contract: [{ Type: 'TransferContractType', Parameter: { type_url: 't', value: 'AQ==' } }],
+        },
+        // A value structuredClone cannot copy: it must not break or leak into errors.
+        onDone: () => undefined,
+      }
+      const before = JSON.stringify(input)
+
+      await provider.sendRawTransaction(input)
+
+      expect(JSON.stringify(input)).toBe(before)
+      expect(sentTxs()).toEqual([
+        {
+          RawData: {
+            Nonce: 42,
+            KDAFee: { KDA: 'S0ZJ', Amount: 7 },
+            Contract: [{ Type: 0, Parameter: { type_url: 't', value: 'AQ==' } }],
+          },
+        },
+      ])
+    })
+
+    it('should not put the message thrown by toJSON() into the error', async () => {
+      const tx = {
+        toJSON: () => {
+          throw new Error('leaked-detail')
+        },
+      }
+      const error = await provider.sendRawTransaction(tx).catch((e: unknown) => e)
+      expect(String(error)).toContain('toJSON() failed')
+      expect(JSON.stringify(error) + String(error)).not.toContain('leaked-detail')
+    })
+
+    it('should not copy rejected input into the error', async () => {
+      const error = await provider.sendRawTransaction('not-hex').catch((e: unknown) => e)
+      expect(JSON.stringify(error)).not.toContain('not-hex')
+    })
+
+    it('should send an object with toJSON() as its toJSON() output', async () => {
+      const tx = { toJSON: () => expectedBody }
+      await provider.sendRawTransaction(tx)
+      expect(sentTxs()).toEqual([expectedBody])
     })
 
     it('should throw error for invalid hex string', async () => {
@@ -554,6 +1005,46 @@ describe('KleverProvider', () => {
       await expect(provider.sendRawTransaction(invalidHex)).rejects.toThrow(
         'not valid JSON or hex string',
       )
+      expect(mockPost).not.toHaveBeenCalled()
+    })
+
+    it.each(['0xabc', 'abc12', '123', '1e5'])(
+      'should reject odd-length hex %s instead of broadcasting a truncated byte',
+      async (oddHex) => {
+        // '0xabc' used to decode as [0xab, 0x0c]: the last single digit became a byte.
+        await expect(provider.sendRawTransaction(oddHex)).rejects.toThrow(
+          'Invalid transaction data: hex string must have even length',
+        )
+        expect(mockPost).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each([
+      ['hex that is not a transaction', 'ffffffff'],
+      ['bytes that are not a transaction', new Uint8Array([0xff, 0xff, 0xff, 0xff])],
+      // Valid protobuf, but no RawData: an empty Signature-only message.
+      ['a transaction without RawData', new Uint8Array([0x12, 0x00])],
+    ])('should reject %s', async (_, input) => {
+      await expect(provider.sendRawTransaction(input)).rejects.toThrow(/Invalid transaction data/)
+      expect(mockPost).not.toHaveBeenCalled()
+    })
+
+    it('should reject a transaction whose RawData has a field this SDK does not know', async () => {
+      // Signed by a tool with a newer proto: decoding would drop field 99, and
+      // the node would hash different bytes than were signed
+      const raw = ProtoTransaction.Raw.encode(
+        ProtoTransaction.Raw.fromObject({ Nonce: 7, Sender: new Uint8Array([1, 2, 3]) }),
+      ).finish()
+      const rawWithUnknown = new Uint8Array([...raw, 0x98, 0x06, 0x01])
+      const bytes = new Uint8Array([0x0a, rawWithUnknown.length, ...rawWithUnknown])
+      const hex = Buffer.from(bytes).toString('hex')
+
+      for (const input of [bytes, hex, `0x${hex}`]) {
+        await expect(provider.sendRawTransaction(input)).rejects.toThrow(
+          "Invalid transaction data: Encoded transaction's RawData would not reach the node as it was signed",
+        )
+      }
+      expect(mockPost).not.toHaveBeenCalled()
     })
 
     it('should throw error for empty hex string', async () => {
@@ -613,34 +1104,39 @@ describe('KleverProvider', () => {
   })
 
   describe('sendRawTransactions', () => {
-    it('should send multiple raw transactions', async () => {
-      const mockHashes = ['0x123abc', '0x456def', '0x789ghi'] as TransactionHash[]
-      const mockBroadcast = vi.spyOn(provider, 'broadcastTransactions').mockResolvedValue({
-        hashes: mockHashes,
+    it('should send every transaction to the node as JSON, whatever its format', async () => {
+      const tx = ProtoTransaction.fromObject({
+        RawData: { Nonce: 7, Sender: new Uint8Array(32).fill(2), KAppFee: 1000 },
+        Signature: [new Uint8Array(64).fill(3)],
       })
+      const bytes = ProtoTransaction.encode(tx).finish()
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+      const mockPost = vi.fn().mockResolvedValue({ data: { txsHashes: ['h1', 'h2', 'h3'] } })
+      // @ts-expect-error - accessing private property for testing
+      provider.nodeClient.post = mockPost
 
-      const txsData = ['0xaabbcc', '0xddeeff', '0x112233']
-      const hashes = await provider.sendRawTransactions(txsData)
+      const hashes = await provider.sendRawTransactions([hex, bytes, ProtoTransaction.toObject(tx)])
 
-      expect(hashes).toEqual(mockHashes)
-      expect(mockBroadcast).toHaveBeenCalledWith([
-        expect.any(Uint8Array),
-        expect.any(Uint8Array),
-        expect.any(Uint8Array),
-      ])
+      expect(hashes).toEqual(['h1', 'h2', 'h3'])
+      const sent = JSON.parse(JSON.stringify(mockPost.mock.calls[0]?.[1])).txs as unknown[]
+      const expected = {
+        RawData: {
+          Nonce: 7,
+          Sender: 'AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=',
+          KAppFee: 1000,
+        },
+        Signature: [Buffer.from(new Uint8Array(64).fill(3)).toString('base64')],
+      }
+      expect(sent).toEqual([expected, expected, expected])
     })
 
-    it('should send multiple raw transactions as Uint8Array', async () => {
-      const mockHashes = ['0x123abc', '0x456def'] as TransactionHash[]
-      const mockBroadcast = vi.spyOn(provider, 'broadcastTransactions').mockResolvedValue({
-        hashes: mockHashes,
-      })
+    it('should reject the batch when any transaction is malformed', async () => {
+      const mockPost = vi.fn()
+      // @ts-expect-error - accessing private property for testing
+      provider.nodeClient.post = mockPost
 
-      const txsData = [new Uint8Array([0xaa, 0xbb]), new Uint8Array([0xcc, 0xdd])]
-      const hashes = await provider.sendRawTransactions(txsData)
-
-      expect(hashes).toEqual(mockHashes)
-      expect(mockBroadcast).toHaveBeenCalledWith(txsData)
+      await expect(provider.sendRawTransactions(['0xabc'])).rejects.toThrow('even length')
+      expect(mockPost).not.toHaveBeenCalled()
     })
   })
 
@@ -658,7 +1154,7 @@ describe('KleverProvider', () => {
             },
           },
         ],
-      }
+      } as unknown as BuildTransactionRequest
 
       const mockPost = vi.fn().mockResolvedValue({
         error: null,
@@ -684,6 +1180,26 @@ describe('KleverProvider', () => {
       expect(mockPost).toHaveBeenCalledWith('/transaction/send', mockRequest)
     })
 
+    it("should send the permission ID as the node's permID", async () => {
+      const mockPost = vi.fn().mockResolvedValue({
+        error: null,
+        data: { result: { RawData: {} }, txHash: 'hash' },
+      })
+      // @ts-expect-error - accessing private property for testing
+      provider.nodeClient.post = mockPost
+
+      await provider.buildTransaction({
+        sender: 'klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5',
+        nonce: 1,
+        permissionId: 2,
+        contracts: [{ contractType: 0, receiver: 'klv1abc', amount: 1 }],
+      } as unknown as BuildTransactionRequest)
+
+      const body = mockPost.mock.calls[0]?.[1] as Record<string, unknown>
+      expect(body['permID']).toBe(2)
+      expect(body).not.toHaveProperty('permissionId')
+    })
+
     it('should throw error when no contracts provided', async () => {
       await expect(
         provider.buildTransaction({
@@ -705,7 +1221,9 @@ describe('KleverProvider', () => {
         provider.buildTransaction({
           sender: 'klv1...',
           nonce: 10,
-          contracts: [{ type: 0, parameter: {} }],
+          contracts: [
+            { type: 0, parameter: {} },
+          ] as unknown as BuildTransactionRequest['contracts'],
         }),
       ).rejects.toThrow('Build failed')
     })
@@ -850,7 +1368,7 @@ describe('KleverProvider', () => {
       provider.apiClient.get = mockGet
 
       const block = await provider.getBlock(
-        '0817c26971c7b66f0e8d9684ea5656fb0966337ec41c18a91ddc51fde93bef49',
+        '0817c26971c7b66f0e8d9684ea5656fb0966337ec41c18a91ddc51fde93bef49' as BlockHash,
       )
 
       expect(mockGet).toHaveBeenCalledWith(

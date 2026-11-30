@@ -1,6 +1,6 @@
 {
   "name": "@klever/connect-contracts",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Smart contract interaction for Klever blockchain",
   "author": "Klever",
   "license": "MIT",
@@ -36,7 +36,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.5.5",
-    "tsup": "^8.3.0",
+    "tsup": "^8.5.1",
     "typescript": "^5.9.2"
   },
   "publishConfig": {

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Transaction } from '../transaction'
 import { cryptoProvider } from '@klever/connect-crypto'
-import type { ITransaction } from '@klever/connect-encoding'
+import { Transaction as ProtoTransaction, type ITransaction } from '@klever/connect-encoding'
+import { TransactionError } from '@klever/connect-core'
 
 describe('Transaction', () => {
   describe('constructor', () => {
@@ -92,6 +93,15 @@ describe('Transaction', () => {
       const kdaFee = rawData['KDAFee'] as { [k: string]: unknown }
       expect(typeof kdaFee['Amount']).toBe('number')
       expect(kdaFee['Amount']).toBe(1000000)
+    })
+
+    it('should throw TransactionError for a GasLimit beyond the safe integer range', () => {
+      const tx = new Transaction(
+        ProtoTransaction.fromObject({ GasLimit: '9223372036854775807', RawData: { Nonce: 1 } }),
+      )
+
+      expect(() => tx.toJSON()).toThrow(TransactionError)
+      expect(() => tx.toJSON()).toThrow('Invalid GasLimit value')
     })
   })
 
@@ -205,6 +215,21 @@ describe('Transaction', () => {
 
       const totalFee = tx.getTotalFee()
       expect(totalFee).toBe(0n)
+    })
+
+    it('should reject a fee set by hand that getHash() would reject, not round it', () => {
+      const tx = new Transaction({
+        RawData: {
+          Nonce: 123,
+          Sender: new Uint8Array([1, 2, 3]),
+          Contract: [],
+          ChainID: new Uint8Array([1, 0, 4, 2, 0]),
+        },
+      })
+      tx.RawData!.KAppFee = 2 ** 60 + 1
+
+      expect(() => tx.getTotalFee()).toThrow(RangeError)
+      expect(() => tx.getHash()).toThrow(RangeError)
     })
   })
 

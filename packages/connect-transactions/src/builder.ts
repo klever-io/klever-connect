@@ -17,6 +17,7 @@ import type {
 } from '@klever/connect-provider'
 import { isValidAddress, isValidContractAddress } from '@klever/connect-core'
 import { Transaction } from './transaction'
+import { encodeContract, int64, INT64_MAX, withoutDefaults } from './contract-encoder'
 
 import { bech32Decode, base64Encode } from '@klever/connect-encoding'
 import type { AmountLike } from '@klever/connect-provider'
@@ -35,17 +36,32 @@ export interface BuildCallOptions {
   sender?: string
   /** Nonce for offline transaction building */
   nonce?: number
-  /** Fees for offline transaction building */
+  /**
+   * Fees for offline transaction building, in KLV. The SDK cannot compute them
+   * offline: a fee left out is encoded as 0, and the node rejects a
+   * transaction whose fees are below what it charges. Ignored by `build()`,
+   * where the node computes the fees. Takes the fees of a transaction from
+   * `build()` as they are (`tx.RawData?.KAppFee`).
+   */
   fees?: {
-    kAppFee: number
-    bandwidthFee: number
+    kAppFee?: AmountLike | null | undefined
+    bandwidthFee?: AmountLike | null | undefined
   }
-  /** KDA fee for offline transaction building */
+  /**
+   * Pay the fees in a KDA instead of KLV. Offline, `amount` must be the KDA
+   * amount the asset's fee pool charges for `fees` (greater than 0); the
+   * KLV `fees` are still required. `build()` sends only the asset ID.
+   */
   kdaFee?: { kda: string; amount: AmountLike }
   /** Permission ID for the transaction */
   permissionId?: number
   /** Transaction data (for smart contract calls) */
   data?: string[]
+  /**
+   * Transaction version for offline building. Defaults to 1, the minimum
+   * transaction version the node sets on transactions it builds.
+   */
+  version?: number
 }
 
 /**
@@ -65,7 +81,7 @@ export interface BuildCallOptions {
  *   .build()
  *
  * await tx.sign(privateKey)
- * const hash = await provider.sendRawTransaction(tx.toHex())
+ * const hash = await provider.sendRawTransaction(tx)
  *
  * // Node-assisted building
  * const provider = new KleverProvider({ network: 'mainnet' })
@@ -80,7 +96,8 @@ export interface BuildCallOptions {
  *   .buildProto({
  *     sender: 'klv1...',
  *     nonce: 123,
- *     fees: { kAppFee: 500000, bandwidthFee: 100000 }
+ *     chainId: '108',
+ *     fees: { kAppFee: 1000000, bandwidthFee: 2000000 }
  *   })
  * ```
  */
@@ -92,6 +109,11 @@ export class TransactionBuilder {
   private _kdaFee?: { kda: string; amount: AmountLike }
   private _permissionId?: number
   private _data?: string[]
+  private _fees?: {
+    kAppFee?: AmountLike | null | undefined
+    bandwidthFee?: AmountLike | null | undefined
+  }
+  private _version?: number
 
   constructor(private provider?: IProvider) {}
 
@@ -107,7 +129,7 @@ export class TransactionBuilder {
    *   .build()
    *
    * await tx.sign(privateKey)
-   * const hash = await provider.sendRawTransaction(tx.toHex())
+   * const hash = await provider.sendRawTransaction(tx)
    * ```
    */
   static create(provider?: IProvider): TransactionBuilder {
@@ -139,10 +161,10 @@ export class TransactionBuilder {
    * @example
    * ```typescript
    * const tx = TransactionBuilder.create()
-   *   .setChainId('100')
+   *   .setChainId('108')
    *   .sender('klv1...')
    *   .transfer({ receiver: 'klv1...', amount: '1000000' })
-   *   .buildProto({ nonce: 1, fees: { kAppFee: 500000, bandwidthFee: 100000 } })
+   *   .buildProto({ nonce: 1, fees: { kAppFee: 1000000, bandwidthFee: 2000000 } })
    * ```
    */
   setChainId(chainId: string): this {
@@ -198,8 +220,8 @@ export class TransactionBuilder {
    *   .nonce(123)
    *   .transfer({ receiver: 'klv1...', amount: '1000000' })
    *   .buildProto({
-   *     chainId: '100',
-   *     fees: { kAppFee: 500000, bandwidthFee: 100000 }
+   *     chainId: '108',
+   *     fees: { kAppFee: 1000000, bandwidthFee: 2000000 }
    *   })
    *
    * // Get nonce from provider first
@@ -208,7 +230,7 @@ export class TransactionBuilder {
    *   .sender('klv1...')
    *   .nonce(account.nonce)
    *   .transfer({ receiver: 'klv1...', amount: '1000000' })
-   *   .buildProto({ chainId: '100', fees: { kAppFee: 500000, bandwidthFee: 100000 } })
+   *   .buildProto({ chainId: '108', fees: { kAppFee: 1000000, bandwidthFee: 2000000 } })
    * ```
    */
   nonce(nonce: number): this {
@@ -236,14 +258,17 @@ export class TransactionBuilder {
    *
    * @example
    * ```typescript
-   * // Pay fees in custom token instead of KLV
+   * // Pay fees in custom token instead of KLV. Offline, pass the KLV fees
+   * // too (the node sets both); kdaFee.amount is what the asset's fee pool
+   * // charges for them.
    * const tx = TransactionBuilder.create()
    *   .sender('klv1...')
    *   .kdaFee({ kda: 'MYTOKEN-ABCD', amount: '1000000' })
    *   .transfer({ receiver: 'klv1...', amount: '1000000' })
    *   .buildProto({
    *     nonce: 1,
-   *     chainId: '100',
+   *     chainId: '108',
+   *     fees: { kAppFee: 1000000, bandwidthFee: 2000000 },
    *   })
    * ```
    */
@@ -258,7 +283,7 @@ export class TransactionBuilder {
       })
     }
 
-    const amount = typeof fee.amount === 'bigint' ? fee.amount : BigInt(fee.amount)
+    const amount = toAmount(fee.amount, 'kdaFee.amount')
     if (amount < 0n) {
       throw new ValidationError('KDA fee amount must be non-negative', { amount })
     }
@@ -300,7 +325,7 @@ export class TransactionBuilder {
    * - Function arguments (remaining elements)
    *
    * **Important:**
-   * - Data is automatically base64 encoded when building with buildRequest()
+   * - Data is automatically base64 encoded when building with buildRequest() or build()
    * - For offline building with buildProto(), provide UTF-8 strings
    *
    * @param data - Array of strings containing function name and arguments
@@ -320,7 +345,7 @@ export class TransactionBuilder {
    *   .sender('klv1...')
    *   .smartContract({ address: 'klv1contract...', scType: 0 })
    *   .data(['functionName', 'arg1', 'arg2', 'arg3'])
-   *   .buildProto({ nonce: 1, chainId: '100', fees: { kAppFee: 500000, bandwidthFee: 100000 } })
+   *   .buildProto({ nonce: 1, chainId: '108', fees: { kAppFee: 1000000, bandwidthFee: 2000000 } })
    * ```
    */
   data(data: string[]): this {
@@ -353,13 +378,16 @@ export class TransactionBuilder {
    *   .callOptions({
    *     sender: 'klv1...',
    *     nonce: 123,
-   *     chainId: '100',
+   *     chainId: '108',
    *     permissionId: 1
    *   })
-   *   .buildProto({ fees: { kAppFee: 500000, bandwidthFee: 100000 } })
+   *   .buildProto({ fees: { kAppFee: 1000000, bandwidthFee: 2000000 } })
    * ```
    */
   callOptions(options: BuildCallOptions): this {
+    if (options.chainId) {
+      this._chainId = options.chainId
+    }
     if (options.sender) {
       this.sender(options.sender)
     }
@@ -376,7 +404,10 @@ export class TransactionBuilder {
       this.data(options.data)
     }
     if (options.fees) {
-      // TODO: implement fees setting
+      this._fees = { ...options.fees }
+    }
+    if (options.version !== undefined) {
+      this._version = options.version
     }
     if (options.value) {
       // should be set in smart contract directly -- ignore --
@@ -507,7 +538,7 @@ export class TransactionBuilder {
       })
     }
 
-    const amount = typeof params.amount === 'bigint' ? params.amount : BigInt(params.amount)
+    const amount = toAmount(params.amount, 'amount')
 
     if (amount <= 0n) {
       throw new ValidationError('Transfer amount must be positive', { amount: params.amount })
@@ -556,7 +587,7 @@ export class TransactionBuilder {
    * ```
    */
   freeze(params: FreezeRequest): this {
-    const amount = typeof params.amount === 'bigint' ? params.amount : BigInt(params.amount)
+    const amount = toAmount(params.amount, 'amount')
 
     if (amount <= 0n) {
       throw new ValidationError('Freeze amount must be positive', { amount: params.amount })
@@ -880,8 +911,8 @@ export class TransactionBuilder {
    *
    * @param params - Vote parameters
    * @param params.proposalId - ID of the proposal to vote on
-   * @param params.type - Vote type (0 = abstain, 1 = yes, 2 = no)
-   * @param params.amount - Optional stake amount to use for voting weight
+   * @param params.type - Vote type (0 = yes, 1 = no), as klever-go's `VoteContract.EnumVoteType`
+   * @param params.amount - Voting weight; the node rejects a vote without it
    * @returns This builder instance for chaining
    *
    * @example
@@ -891,8 +922,8 @@ export class TransactionBuilder {
    *   .sender('klv1...')
    *   .vote({
    *     proposalId: 5,
-   *     type: 1, // Yes
-   *     amount: '1000000' // Optional voting weight
+   *     type: 0, // Yes
+   *     amount: '1000000' // Voting weight
    *   })
    *   .build()
    *
@@ -901,7 +932,8 @@ export class TransactionBuilder {
    *   .sender('klv1...')
    *   .vote({
    *     proposalId: 5,
-   *     type: 2 // No
+   *     type: 1, // No
+   *     amount: '1000000'
    *   })
    *   .build()
    * ```
@@ -922,21 +954,22 @@ export class TransactionBuilder {
    * **Contract Call Types (scType):**
    * - 0: Invoke contract function
    * - 1: Deploy contract
-   * - 2: Upgrade contract
+   * - 2 (upgrade) is not supported: the node rejects it ("invalid smart
+   *   contract type"), so it throws
    *
    * **Important:**
    * - Use `.data()` to specify function name and arguments
    * - callValue allows sending KLV or KDA tokens with the call
-   * - Invoke and upgrade require a valid contract address
+   * - Invoke requires a valid contract address
    * - Deploy must not include an address
    *
    * @param params - Smart contract parameters
-   * @param params.address - Required contract bech32 address for invoke/upgrade; forbidden for deploy
-   * @param params.scType - Contract call type (0 = invoke, 1 = deploy, 2 = upgrade)
+   * @param params.address - Required contract bech32 address for invoke; forbidden for deploy
+   * @param params.scType - Contract call type (0 = invoke, 1 = deploy)
    * @param params.callValue - Optional amounts to send (e.g., { KLV: '1000000' })
    * @returns This builder instance for chaining
-   * @throws {ValidationError} If scType is unsupported
-   * @throws {ValidationError} If invoke/upgrade is missing a contract address
+   * @throws {ValidationError} If scType is not 0 or 1
+   * @throws {ValidationError} If invoke is missing a contract address
    * @throws {ValidationError} If deploy includes a contract address
    * @throws {ValidationError} If contract address format is invalid
    *
@@ -966,8 +999,13 @@ export class TransactionBuilder {
    */
   smartContract(params: SmartContractRequest): this {
     const scType = (params as { scType?: unknown }).scType
-    if (scType !== 0 && scType !== 1 && scType !== 2) {
-      throw new ValidationError(`Unsupported smart contract type: ${String(scType)}`, { scType })
+    if (scType !== 0 && scType !== 1) {
+      // klever-go defines only SCInvoke (0) and SCDeploy (1); it rejects 2 (upgrade)
+      // with "invalid smart contract type"
+      throw new ValidationError(
+        `Smart contract type ${String(scType)} is not supported by the node; use 0 (invoke) or 1 (deploy)`,
+        { scType },
+      )
     }
 
     if (params.scType === 1 && 'address' in params) {
@@ -976,8 +1014,8 @@ export class TransactionBuilder {
       })
     }
 
-    if ((params.scType === 0 || params.scType === 2) && !params.address) {
-      throw new ValidationError('Contract address is required for smart contract invoke/upgrade', {
+    if (params.scType === 0 && !params.address) {
+      throw new ValidationError('Contract address is required for smart contract invoke', {
         scType: params.scType,
       })
     }
@@ -988,7 +1026,7 @@ export class TransactionBuilder {
       })
     }
 
-    if ((params.scType === 0 || params.scType === 2) && params.address) {
+    if (params.scType === 0 && params.address) {
       if (!isValidContractAddress(params.address)) {
         throw new ValidationError(`Invalid smart contract address: ${params.address}`, {
           address: params.address,
@@ -997,39 +1035,81 @@ export class TransactionBuilder {
       }
     }
 
-    if (params.scType === 1) {
-      this.contracts.push({
-        contractType: 63,
-        ...params,
-      })
-
-      return this
+    // The node reads callValue as map[string]int64 and refuses a string amount,
+    // so amounts are kept as bigints and sent as JSON numbers
+    let callValue: Record<string, bigint> | undefined
+    // A JavaScript caller's null is sent as is; the node reads it as an empty map
+    if (params.callValue != null) {
+      callValue = {}
+      for (const [assetId, amount] of Object.entries(params.callValue)) {
+        const value = toAmount(amount, `callValue.${assetId}`)
+        if (value < 0n) {
+          throw new ValidationError(`callValue.${assetId} must not be negative`, { assetId })
+        }
+        callValue[assetId] = value
+      }
     }
 
     this.contracts.push({
       contractType: 63,
       ...params,
+      ...(callValue !== undefined && { callValue }),
     })
 
     return this
   }
 
   /**
-   * Recursively convert BigInt values to numbers for JSON serialization
+   * Recursively convert BigInt values to numbers for JSON serialization.
+   * Throws for a value the conversion would change, instead of rounding it:
+   * the caller would then sign a transaction with a different amount. A value
+   * above 2^53 is kept only when JSON.stringify writes its exact digits (such as
+   * 10n ** 17n); 2n ** 60n is written as 1152921504606847000, so it throws.
    */
-  private convertBigIntToNumber(obj: unknown): unknown {
+  private convertBigIntToNumber(obj: unknown, path = 'contracts'): unknown {
     if (typeof obj === 'bigint') {
-      return Number(obj)
+      // JSON.stringify writes a number's shortest round-trip digits, not its
+      // exact value (2n ** 60n is written as 1152921504606847000), and the
+      // node parses those digits, so the decimal text itself must match
+      const n = Number(obj)
+      if (obj > INT64_MAX || obj < INT64_MIN) {
+        throw new ValidationError(
+          `${path} (${obj.toString()}) is outside the int64 range the node accepts`,
+          { path, value: obj.toString() },
+        )
+      }
+      if (String(n) !== obj.toString()) {
+        throw new ValidationError(
+          `${path} (${obj.toString()}) can't be sent to the node exactly by build(); a JSON number would round it`,
+          { path, value: obj.toString() },
+        )
+      }
+      return n
     }
 
     if (Array.isArray(obj)) {
-      return obj.map((item) => this.convertBigIntToNumber(item))
+      return obj.map((item, index) => this.convertBigIntToNumber(item, `${path}[${index}]`))
     }
 
     if (obj !== null && typeof obj === 'object') {
       const converted: Record<string, unknown> = {}
       for (const [key, value] of Object.entries(obj)) {
-        converted[key] = this.convertBigIntToNumber(value)
+        const fieldPath = `${path}.${key}`
+        // uris is a map[string]string keyed by the caller, so its keys and
+        // values are never amounts
+        if (key === 'uris') {
+          converted[key] = value
+          continue
+        }
+        // The node reads amount fields as int64 and refuses a JSON string, and
+        // reads null (from NaN or Infinity) as 0, so every amount field is read
+        // like transfer() reads its amount: a decimal string is sent as a
+        // number, and a number that isn't a safe integer is rejected
+        const field =
+          (typeof value === 'string' || typeof value === 'number') && AMOUNT_FIELDS.has(key)
+            ? toAmount(value, fieldPath)
+            : value
+        converted[key] = this.convertBigIntToNumber(field, fieldPath)
       }
       return converted
     }
@@ -1070,13 +1150,15 @@ export class TransactionBuilder {
     if (this._sender !== undefined) request.sender = this._sender
     if (this._nonce !== undefined) request.nonce = this._nonce
     if (this._kdaFee !== undefined) request.kdaFee = this._kdaFee.kda
-    if (this._permissionId !== undefined) request.permissionId = this._permissionId
-    // if smart contract transaction, request data must be converted to base64 if not already
-    if (this.contracts.some((c) => c.contractType === 63) && this._data !== undefined) {
+    if (this._permissionId !== undefined) {
+      validatePermissionId(this._permissionId)
+      request.permissionId = this._permissionId
+    }
+    // The node reads data as [][]byte, which Go base64-decodes for every
+    // transaction type, so it is always sent base64-encoded
+    if (this._data !== undefined) {
       const encoder = new TextEncoder()
       request.data = this._data.map((d) => base64Encode(encoder.encode(d)))
-    } else if (this._data !== undefined) {
-      request.data = this._data
     }
 
     return request
@@ -1093,11 +1175,21 @@ export class TransactionBuilder {
    * - Full control over transaction parameters
    * - Ideal for hardware wallets and air-gapped signing
    *
+   * **Contracts:** Transfer (0), Freeze (4), Unfreeze (5), Delegate (6),
+   * Undelegate (7), Withdraw (8), Claim (9), Vote (14) and SmartContract (63)
+   * are encoded the way the node's `/transaction/send` encodes them, so the
+   * signed bytes match a node-built transaction. Other types throw; use
+   * `build()` for them. Royalties the node would read from chain state are
+   * not looked up: pass `kdaRoyalties`/`klvRoyalties` to `transfer()`. A
+   * `callValue` in an asset with transfer royalties fails on chain; build that
+   * call with `build()`.
+   *
    * **Fee Calculation:**
    * When building offline, fees must be provided manually or estimated:
-   * - KAppFee: Base fee for the contract type (typically 500000-1000000)
-   * - BandwidthFee: Fee based on transaction size (typically 100000-500000)
+   * - KAppFee: Base fee for the contract type (1000000 for a mainnet KLV transfer)
+   * - BandwidthFee: Fee based on transaction size (2000000 for a mainnet KLV transfer)
    * - KDAFee: Optional - pay fees in custom KDA instead of KLV
+   * Building the transaction once with `build()` shows the node's exact fees.
    *
    * @param options - Build options (sender, nonce, fees, etc.)
    * @param options.sender - Sender's bech32 address (required if not set via builder)
@@ -1107,8 +1199,11 @@ export class TransactionBuilder {
    * @param options.kdaFee - Optional KDA fee (pay fees in custom asset)
    * @param options.permissionId - Optional permission ID for multi-sig
    * @param options.data - Optional transaction data
+   * @param options.version - Transaction version (defaults to 1)
    * @returns Transaction object with proto bytes ready to sign
-   * @throws {ValidationError} If required parameters are missing or invalid
+   * @throws {ValidationError} If required parameters are missing or invalid, an
+   *   amount or fee is negative, above int64, or a number that is not a safe
+   *   integer, or a contract type cannot be built offline
    *
    * @example
    * ```typescript
@@ -1118,10 +1213,10 @@ export class TransactionBuilder {
    *   .buildProto({
    *     sender: 'klv1xyz...',
    *     nonce: 123,
-   *     chainId: '100',
+   *     chainId: '108',
    *     fees: {
-   *       kAppFee: 500000,
-   *       bandwidthFee: 100000
+   *       kAppFee: 1000000,
+   *       bandwidthFee: 2000000
    *     }
    *   })
    *
@@ -1132,10 +1227,10 @@ export class TransactionBuilder {
    * const tx = TransactionBuilder.create()
    *   .sender('klv1xyz...')
    *   .nonce(123)
-   *   .setChainId('100')
+   *   .setChainId('108')
    *   .transfer({ receiver: 'klv1abc...', amount: '1000000' })
    *   .buildProto({
-   *     fees: { kAppFee: 500000, bandwidthFee: 100000 }
+   *     fees: { kAppFee: 1000000, bandwidthFee: 2000000 }
    *   })
    *
    * // Offline build with KDA fee (pay fees in custom token)
@@ -1144,8 +1239,10 @@ export class TransactionBuilder {
    *   .nonce(123)
    *   .transfer({ receiver: 'klv1abc...', amount: '1000000' })
    *   .buildProto({
-   *     chainId: '100',
-   *     fees: { kAppFee: 0, bandwidthFee: 0 },
+   *     chainId: '108',
+   *     // The KLV fees are still required; kdaFee.amount is what the
+   *     // asset's fee pool charges for them
+   *     fees: { kAppFee: 1000000, bandwidthFee: 2000000 },
    *     kdaFee: { kda: 'MYTOKEN-ABCD', amount: '1000000' }
    *   })
    * ```
@@ -1175,7 +1272,8 @@ export class TransactionBuilder {
     const sender = options.sender ?? this._sender
     const nonce = options.nonce ?? this._nonce
     const kdaFee = options.kdaFee ?? this._kdaFee
-    const permissionId = options.permissionId ?? this._permissionId ?? null
+    const fees = options.fees ?? this._fees
+    const permissionId = validatePermissionId(options.permissionId ?? this._permissionId ?? null)
     const data = options.data ?? this._data
 
     if (options.value) {
@@ -1196,46 +1294,32 @@ export class TransactionBuilder {
       throw new ValidationError('Nonce is required. Set via .nonce() or options.nonce')
     }
 
-    // convert data to Uint8Array[]
+    // Each string is sent as its UTF-8 bytes
     const dataBytes = data ? data.map((d) => encoder.encode(d)) : null
 
-    // TODO: compute kappFess and bandwidthFees if not provided
-    const kappFess = options.fees?.kAppFee ?? 0
-    const bandwidthFees = options.fees?.bandwidthFee ?? 0
+    // TODO: compute kAppFee and bandwidthFee if not provided (KLC-1867)
+    const kAppFee = int64(fees?.kAppFee ?? 0, 'fees.kAppFee')
+    const bandwidthFee = int64(fees?.bandwidthFee ?? 0, 'fees.bandwidthFee')
+    const version = validateVersion(options.version ?? this._version ?? 1)
+    const kdaFeeProto = buildKdaFee(kdaFee, encoder)
 
-    // encode KDA fee buffer
-    const kdaFeeProto: IKDAFee | null =
-      kdaFee && kdaFee.kda
-        ? {
-            KDA: encoder.encode(kdaFee.kda),
-            Amount:
-              typeof kdaFee.amount === 'bigint'
-                ? Number(kdaFee.amount)
-                : typeof kdaFee.amount === 'string'
-                  ? Number(kdaFee.amount)
-                  : kdaFee.amount,
-          }
-        : null
-
-    // TODO: Implement contract encoding to proto
+    // The node re-encodes RawData before checking the signature, and Go's
+    // proto3 encoding leaves out fields with their default value. protobuf.js
+    // writes any field that is set, so set only the non-default ones; a 0
+    // here would make the signed bytes differ from the node's.
     return new Transaction({
-      RawData: {
-        ChainID: chainIdBytes,
-        Nonce: nonce,
+      RawData: withoutDefaults({
+        Nonce: int64(nonce, 'nonce'),
         Sender: senderBytes.data,
-        /** Raw Contract */
-        Contract: null,
-        /** Raw PermissionID */
+        Contract: this.contracts.map((contract) => encodeContract(contract)),
         PermissionID: permissionId,
-
-        /** Raw Data */
         Data: dataBytes,
-
-        /** TX Fees */
-        KAppFee: kappFess,
-        BandwidthFee: bandwidthFees,
+        KAppFee: kAppFee,
+        BandwidthFee: bandwidthFee,
+        Version: version,
+        ChainID: chainIdBytes,
         KDAFee: kdaFeeProto,
-      },
+      }),
     })
   }
 
@@ -1275,7 +1359,7 @@ export class TransactionBuilder {
    *
    * // Node automatically fetches nonce and calculates fees
    * await tx.sign(privateKey)
-   * const hash = await provider.sendRawTransaction(tx.toHex())
+   * const hash = await provider.sendRawTransaction(tx)
    *
    * // Build with multiple contracts
    * const tx = await TransactionBuilder.create(provider)
@@ -1331,10 +1415,11 @@ export class TransactionBuilder {
    * - KDA fee
    * - Permission ID
    * - Transaction data
+   * - Fees and version set via `callOptions()`
    *
    * **What persists:**
    * - Provider (if set)
-   * - Chain ID (if set)
+   * - Chain ID (set via `setChainId()` or `callOptions()`)
    *
    * @returns This builder instance for chaining
    *
@@ -1363,6 +1448,128 @@ export class TransactionBuilder {
     delete this._kdaFee
     delete this._permissionId
     delete this._data
+    delete this._fees
+    delete this._version
     return this
   }
+}
+
+/**
+ * Every AmountLike field of the contract request types. The node reads each as
+ * an integer, so buildRequest() sends a decimal-string value as a JSON number.
+ * Exported only for the test that keeps it in step with contract-requests.ts.
+ * @internal
+ */
+export const AMOUNT_FIELDS: ReadonlySet<string> = new Set([
+  'amount',
+  'currencyAmount',
+  'defaultLimitPerAddress',
+  'endTime',
+  'fRatioKDA',
+  'fRatioKLV',
+  'initialSupply',
+  'itoFixed',
+  'kdaRoyalties',
+  'klvRoyalties',
+  'limit',
+  'marketFixed',
+  'maxAmount',
+  'maxDelegationAmount',
+  'maxSupply',
+  'price',
+  'reservePrice',
+  'startTime',
+  'threshold',
+  'transferFixed',
+  'value',
+  'weight',
+  'whitelistEndTime',
+  'whitelistStartTime',
+])
+
+const INT64_MIN = -INT64_MAX - 1n
+
+/**
+ * Read an amount as a bigint. Strings must be plain decimal digits: `BigInt()`
+ * alone would also read '0x10', '0b1' or ' 10 ', and throw a RangeError for 1.5.
+ */
+function toAmount(value: AmountLike, field: string): bigint {
+  if (typeof value === 'bigint') return value
+  if (typeof value === 'number') {
+    if (Number.isSafeInteger(value)) return BigInt(value)
+    throw new ValidationError(
+      `${field}: a number amount must be a safe integer; pass a bigint or a decimal string`,
+      { field },
+    )
+  }
+  if (typeof value === 'string' && /^-?[0-9]+$/.test(value)) return BigInt(value)
+  throw new ValidationError(`${field} must be a bigint, a safe integer or a decimal string`, {
+    field,
+  })
+}
+
+/** A non-negative safe integer from a number, bigint or decimal string. */
+function nonNegativeInt(value: AmountLike, field: string): number {
+  const n =
+    typeof value === 'bigint'
+      ? value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(value)
+        : NaN
+      : typeof value === 'string'
+        ? /^[0-9]+$/.test(value)
+          ? Number(value)
+          : NaN
+        : value
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new ValidationError(`${field} must be a non-negative safe integer`)
+  }
+  return n
+}
+
+/** PermissionID is an int32; protobuf.js would truncate 1.5 or wrap 2^31. */
+function validatePermissionId(permissionId: number | null): number | null {
+  if (
+    permissionId !== null &&
+    (!Number.isInteger(permissionId) || permissionId < 0 || permissionId > 0x7fffffff)
+  ) {
+    throw new ValidationError('permissionId must be a non-negative int32', { permissionId })
+  }
+  return permissionId
+}
+
+/**
+ * Version is a uint32 (2^32 would be written as 0 and change the hash). It
+ * must also be at least 1: the node rejects a version below its minimum,
+ * which can't be 0 (testnet and mainnet use 1), and a 0 would be left out
+ * of RawData anyway.
+ */
+function validateVersion(value: number): number {
+  const version = nonNegativeInt(value, 'version')
+  if (version < 1 || version > 0xffffffff) {
+    throw new ValidationError('version must be a uint32 of at least 1', { version })
+  }
+  return version
+}
+
+/**
+ * The node never writes a KDAFee for KLV, and for any other asset it writes
+ * the amount the fee pool computes, which is always above 0.
+ */
+function buildKdaFee(
+  kdaFee: { kda: string; amount: AmountLike } | undefined,
+  encoder: TextEncoder,
+): IKDAFee | null {
+  if (!kdaFee || !kdaFee.kda) return null
+  if (kdaFee.kda === 'KLV') {
+    throw new ValidationError('KDA fee cannot be KLV - use KAppFee and BandwidthFee instead', {
+      assetId: kdaFee.kda,
+    })
+  }
+  const amount = int64(kdaFee.amount ?? 0, 'kdaFee.amount')
+  if (amount === 0n) {
+    throw new ValidationError('kdaFee.amount must be greater than 0 for offline building', {
+      kdaFee,
+    })
+  }
+  return { KDA: encoder.encode(kdaFee.kda), Amount: amount }
 }

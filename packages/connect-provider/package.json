@@ -1,6 +1,6 @@
 {
   "name": "@klever/connect-provider",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Network provider for Klever Connect SDK",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -39,7 +39,8 @@
   "sideEffects": false,
   "dependencies": {
     "@klever/connect-core": "workspace:*",
-    "@klever/connect-crypto": "workspace:*"
+    "@klever/connect-crypto": "workspace:*",
+    "@klever/connect-encoding": "workspace:*"
   },
   "repository": {
     "type": "git",
