@@ -40,11 +40,12 @@ export interface BuildCallOptions {
    * Fees for offline transaction building, in KLV. The SDK cannot compute them
    * offline: a fee left out is encoded as 0, and the node rejects a
    * transaction whose fees are below what it charges. Ignored by `build()`,
-   * where the node computes the fees.
+   * where the node computes the fees. Takes the fees of a transaction from
+   * `build()` as they are (`tx.RawData?.KAppFee`).
    */
   fees?: {
-    kAppFee: number
-    bandwidthFee: number
+    kAppFee?: AmountLike | null | undefined
+    bandwidthFee?: AmountLike | null | undefined
   }
   /**
    * Pay the fees in a KDA instead of KLV. Offline, `amount` must be the KDA
@@ -108,7 +109,10 @@ export class TransactionBuilder {
   private _kdaFee?: { kda: string; amount: AmountLike }
   private _permissionId?: number
   private _data?: string[]
-  private _fees?: { kAppFee: number; bandwidthFee: number }
+  private _fees?: {
+    kAppFee?: AmountLike | null | undefined
+    bandwidthFee?: AmountLike | null | undefined
+  }
   private _version?: number
 
   constructor(private provider?: IProvider) {}
@@ -1198,8 +1202,8 @@ export class TransactionBuilder {
    * @param options.version - Transaction version (defaults to 1)
    * @returns Transaction object with proto bytes ready to sign
    * @throws {ValidationError} If required parameters are missing or invalid, an
-   *   amount or fee is not a non-negative safe integer, or a contract type
-   *   cannot be built offline
+   *   amount or fee is negative, above int64, or a number that is not a safe
+   *   integer, or a contract type cannot be built offline
    *
    * @example
    * ```typescript
@@ -1294,8 +1298,8 @@ export class TransactionBuilder {
     const dataBytes = data ? data.map((d) => encoder.encode(d)) : null
 
     // TODO: compute kAppFee and bandwidthFee if not provided (KLC-1867)
-    const kAppFee = nonNegativeInt(fees?.kAppFee ?? 0, 'fees.kAppFee')
-    const bandwidthFee = nonNegativeInt(fees?.bandwidthFee ?? 0, 'fees.bandwidthFee')
+    const kAppFee = nonNegativeInt64(fees?.kAppFee ?? 0, 'fees.kAppFee')
+    const bandwidthFee = nonNegativeInt64(fees?.bandwidthFee ?? 0, 'fees.bandwidthFee')
     const version = validateVersion(options.version ?? this._version ?? 1)
     const kdaFeeProto = buildKdaFee(kdaFee, encoder)
 
@@ -1305,7 +1309,7 @@ export class TransactionBuilder {
     // here would make the signed bytes differ from the node's.
     return new Transaction({
       RawData: withoutDefaults({
-        Nonce: nonNegativeInt(nonce, 'nonce'),
+        Nonce: nonNegativeInt64(nonce, 'nonce'),
         Sender: senderBytes.data,
         Contract: this.contracts.map((contract) => encodeContract(contract)),
         PermissionID: permissionId,
@@ -1523,6 +1527,25 @@ function nonNegativeInt(value: AmountLike, field: string): number {
   return n
 }
 
+/**
+ * A non-negative int64 as a bigint, the type the proto classes use for 64-bit
+ * fields (Nonce, fees, KDAFee.Amount), so a value above 2^53 stays exact.
+ */
+function nonNegativeInt64(value: AmountLike, field: string): bigint {
+  let n: bigint
+  try {
+    n = toAmount(value, field)
+  } catch {
+    throw new ValidationError(
+      `${field} must be a non-negative bigint, safe integer or decimal string`,
+    )
+  }
+  if (n < 0n || n > INT64_MAX) {
+    throw new ValidationError(`${field} must be a non-negative int64`)
+  }
+  return n
+}
+
 /** PermissionID is an int32; protobuf.js would truncate 1.5 or wrap 2^31. */
 function validatePermissionId(permissionId: number | null): number | null {
   if (
@@ -1562,8 +1585,8 @@ function buildKdaFee(
       assetId: kdaFee.kda,
     })
   }
-  const amount = nonNegativeInt(kdaFee.amount, 'kdaFee.amount')
-  if (amount === 0) {
+  const amount = nonNegativeInt64(kdaFee.amount, 'kdaFee.amount')
+  if (amount === 0n) {
     throw new ValidationError('kdaFee.amount must be greater than 0 for offline building', {
       kdaFee,
     })

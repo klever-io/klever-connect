@@ -204,6 +204,23 @@ describe('transactionBytesToJSON', () => {
     expect(() => transactionBytesToJSON(lengthDelimited(1, implicitZero))).not.toThrow()
   })
 
+  // RawData in field order, Sender = [1, 2, 3] (field 2) beside the 64-bit field:
+  // the explicit zero, then the same field with 5, which the node keeps
+  it.each([
+    ['Nonce (uint64)', '08001203010203', '08051203010203'],
+    ['KAppFee (int64)', '12030102036800', '12030102036805'],
+    ['KDAFee.Amount (int64, nested)', '12030102038a01050a01011000', '12030102038a01050a01011005'],
+  ])('should reject %s written explicitly as 0', (_, zero, nonZero) => {
+    // Decoded 64-bit fields are bigint, so their zero is 0n, not 0 or a Long
+    const raw = (hexBytes: string): Uint8Array =>
+      lengthDelimited(1, new Uint8Array(Buffer.from(hexBytes, 'hex')))
+
+    expect(() => transactionBytesToJSON(raw(zero))).toThrow(
+      'would not reach the node as it was signed',
+    )
+    expect(() => transactionBytesToJSON(raw(nonZero))).not.toThrow()
+  })
+
   it('should accept an unknown group outside RawData', () => {
     // Field 99 as an empty group: start tag 99/3, end tag 99/4
     const group = new Uint8Array([...varint(99 * 8 + 3), ...varint(99 * 8 + 4)])

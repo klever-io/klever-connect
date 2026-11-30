@@ -162,13 +162,8 @@ export class Transaction extends ProtoTransaction {
    * ```
    */
   getTotalFee(): bigint {
-    const kAppFee = this.RawData?.KAppFee ?? 0
-    const bandwidthFee = this.RawData?.BandwidthFee ?? 0
-    // Convert Long to bigint if needed
-    const kAppFeeBigInt = typeof kAppFee === 'bigint' ? kAppFee : BigInt(kAppFee.toString())
-    const bandwidthFeeBigInt =
-      typeof bandwidthFee === 'bigint' ? bandwidthFee : BigInt(bandwidthFee.toString())
-    return kAppFeeBigInt + bandwidthFeeBigInt
+    // Decoded fees are bigint; RawData set from a plain object may hold numbers
+    return BigInt(this.RawData?.KAppFee ?? 0) + BigInt(this.RawData?.BandwidthFee ?? 0)
   }
 
   /**

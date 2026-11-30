@@ -209,23 +209,13 @@ function dropZeroValues(message: object): void {
       }
     } else if (value instanceof Uint8Array) {
       if (value.length === 0) delete fields[key]
-    } else if (isLong(value)) {
-      if (value.low === 0 && value.high === 0) delete fields[key]
     } else if (typeof value === 'object' && value !== null) {
       dropZeroValues(value)
-    } else if (value === 0 || value === false || value === '') {
+    } else if (value === 0 || value === 0n || value === false || value === '') {
+      // Decoded 64-bit fields are bigint, so their zero is 0n
       delete fields[key]
     }
   }
-}
-
-function isLong(value: unknown): value is { low: number; high: number } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { low?: unknown }).low === 'number' &&
-    typeof (value as { high?: unknown }).high === 'number'
-  )
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {

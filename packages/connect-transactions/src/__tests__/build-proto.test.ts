@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { ValidationError } from '@klever/connect-core'
 import type { ContractRequestData } from '@klever/connect-provider'
-import { SmartContract, TransferContract, base64Decode } from '@klever/connect-encoding'
+import {
+  SmartContract,
+  Transaction,
+  TransferContract,
+  base64Decode,
+} from '@klever/connect-encoding'
 import { TransactionBuilder } from '../builder'
 import { OFFLINE_CONTRACT_TYPES, encodeContract } from '../contract-encoder'
 
@@ -141,7 +146,7 @@ describe('buildProto() encoding', () => {
       .callOptions({ ...base, version: 2, fees: { kAppFee: 1000000, bandwidthFee: 2000000 } })
       .buildProto()
 
-    expect(tx.RawData).toMatchObject({ Version: 2, KAppFee: 1000000, BandwidthFee: 2000000 })
+    expect(tx.RawData).toMatchObject({ Version: 2, KAppFee: 1000000n, BandwidthFee: 2000000n })
   })
 
   it('should let buildProto() options override the callOptions() fees and version', () => {
@@ -150,7 +155,7 @@ describe('buildProto() encoding', () => {
       .callOptions({ ...base, version: 2, fees: { kAppFee: 1, bandwidthFee: 1 } })
       .buildProto({ version: 3, fees: { kAppFee: 5, bandwidthFee: 6 } })
 
-    expect(tx.RawData).toMatchObject({ Version: 3, KAppFee: 5, BandwidthFee: 6 })
+    expect(tx.RawData).toMatchObject({ Version: 3, KAppFee: 5n, BandwidthFee: 6n })
   })
 
   it('should forget the callOptions() fees and version on reset()', () => {
@@ -271,18 +276,87 @@ describe('buildProto() encoding', () => {
   // since addContract passes unknown types and raw values straight through.
   it.each([
     ['a negative amount', { contractType: 4, amount: -1 }],
-    ['an amount above 2^53', { contractType: 4, amount: 2n ** 53n }],
+    ['an amount above int64', { contractType: 4, amount: 2n ** 63n }],
+    ['an unsafe number amount', { contractType: 4, amount: 2 ** 53 }],
     ['a fractional amount', { contractType: 4, amount: 1.5 }],
     ['a hex amount', { contractType: 4, amount: '0x10' }],
     [
-      'a call value above 2^53',
-      { contractType: 63, scType: 1, callValue: { KLV: '9007199254740993' } },
+      'a call value above int64',
+      { contractType: 63, scType: 1, callValue: { KLV: '9223372036854775808' } },
     ],
     ['a call value that is not a map', { contractType: 63, scType: 1, callValue: [1] }],
     ['an invalid address', { contractType: 0, receiver: 'klv1nope', amount: 1 }],
   ])('should reject %s', (_, contract) => {
     expect(() => encodeContract(contract as unknown as ContractRequestData)).toThrow(
       ValidationError,
+    )
+  })
+
+  it('should encode amounts and call values above 2^53 exactly', () => {
+    const amount = 2n ** 53n + 1n
+    const transfer = encodeContract({
+      contractType: 0,
+      receiver: RECEIVER,
+      amount,
+    } as unknown as ContractRequestData)
+    const sc = encodeContract({
+      contractType: 63,
+      scType: 1,
+      callValue: { KLV: '9223372036854775807' },
+    } as unknown as ContractRequestData)
+
+    const decodedTransfer = TransferContract.decode(transfer.Parameter!.value!)
+    const decodedSc = SmartContract.decode(sc.Parameter!.value!)
+    expect(decodedTransfer.Amount).toBe(amount)
+    expect(decodedSc.CallValue['KLV']?.Amount).toBe(2n ** 63n - 1n)
+  })
+
+  it('should encode a transfer amount above 2^53 exactly through the builder', () => {
+    const amount = 2n ** 53n + 1n
+    const tx = TransactionBuilder.create().transfer({ receiver: RECEIVER, amount }).buildProto(base)
+
+    const contract = Transaction.decode(tx.toBytes()).RawData!.Contract![0]!
+    expect(TransferContract.decode(contract.Parameter!.value!).Amount).toBe(amount)
+  })
+
+  it('should take fees and a KDA fee amount above 2^53 exactly', () => {
+    const fee = 2n ** 53n + 1n
+    const tx = TransactionBuilder.create()
+      .transfer({ receiver: RECEIVER, amount: 1 })
+      .buildProto({
+        ...base,
+        fees: { kAppFee: fee, bandwidthFee: '9007199254740995' },
+        kdaFee: { kda: 'KFI', amount: 2n ** 62n },
+      })
+
+    const raw = Transaction.decode(tx.toBytes()).RawData!
+    expect(raw.KAppFee).toBe(fee)
+    expect(raw.BandwidthFee).toBe(9007199254740995n)
+    expect(raw.KDAFee?.Amount).toBe(2n ** 62n)
+  })
+
+  it('should take the fees of a decoded transaction as they are', () => {
+    // As build() returns it: decoded from the node's bytes, so the fees are bigint
+    const nodeBuilt = Transaction.decode(
+      TransactionBuilder.create()
+        .transfer({ receiver: RECEIVER, amount: 1 })
+        .buildProto({ ...base, fees: { kAppFee: 1000000, bandwidthFee: 2000000 } })
+        .toBytes(),
+    )
+    expect(typeof nodeBuilt.RawData?.KAppFee).toBe('bigint')
+
+    const tx = TransactionBuilder.create()
+      .transfer({ receiver: RECEIVER, amount: 1 })
+      .buildProto({
+        ...base,
+        fees: {
+          kAppFee: nodeBuilt.RawData?.KAppFee,
+          bandwidthFee: nodeBuilt.RawData?.BandwidthFee,
+        },
+      })
+
+    expect(Buffer.from(tx.toBytes()).toString('hex')).toBe(
+      Buffer.from(Transaction.encode(nodeBuilt).finish()).toString('hex'),
     )
   })
 
