@@ -149,6 +149,8 @@ export class Transaction extends ProtoTransaction {
    * Returns the combined fee for the transaction in smallest KLV units
    *
    * @returns Total fee amount in KLV smallest units (1 KLV = 1,000,000 units)
+   * @throws {RangeError} If a fee is out of range, or a number that is not a safe integer
+   * @throws {TypeError} If a fee is a string that is not decimal
    *
    * @example
    * ```typescript
@@ -162,13 +164,13 @@ export class Transaction extends ProtoTransaction {
    * ```
    */
   getTotalFee(): bigint {
-    const kAppFee = this.RawData?.KAppFee ?? 0
-    const bandwidthFee = this.RawData?.BandwidthFee ?? 0
-    // Convert Long to bigint if needed
-    const kAppFeeBigInt = typeof kAppFee === 'bigint' ? kAppFee : BigInt(kAppFee.toString())
-    const bandwidthFeeBigInt =
-      typeof bandwidthFee === 'bigint' ? bandwidthFee : BigInt(bandwidthFee.toString())
-    return kAppFeeBigInt + bandwidthFeeBigInt
+    // RawData set by hand may hold numbers or strings: read them as encode()
+    // does, so an unsafe number throws here as it does in getHash()
+    const { KAppFee, BandwidthFee } = ProtoTransaction.Raw.fromObject({
+      KAppFee: this.RawData?.KAppFee ?? 0,
+      BandwidthFee: this.RawData?.BandwidthFee ?? 0,
+    })
+    return BigInt(KAppFee ?? 0) + BigInt(BandwidthFee ?? 0)
   }
 
   /**

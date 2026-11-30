@@ -4,6 +4,85 @@ import * as $protobuf from "protobufjs/minimal";
 // Common aliases
 const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.util;
 
+// 64-bit integer fields are bigint. They are read and written here rather than
+// through protobufjs's Long, so values above 2^53 stay exact whether or not
+// protobufjs finds the long package (scripts/int64-bigint.js). The helpers use
+// line comments: pbts would declare a JSDoc-commented function as an export.
+const $INT64_MIN = -(BigInt(1) << BigInt(63)), $INT64_MAX = (BigInt(1) << BigInt(63)) - BigInt(1), $UINT64_MAX = (BigInt(1) << BigInt(64)) - BigInt(1);
+
+// A 64-bit field value as a bigint: from a bigint, a safe integer, a decimal string or a Long. Never rounds.
+function $toBigInt(value, unsigned, field) {
+    let v;
+    if (typeof value === "bigint")
+        v = value;
+    else if (typeof value === "number") {
+        if (!Number.isSafeInteger(value))
+            throw RangeError(field + ": a number must be a safe integer; pass a bigint or a decimal string");
+        v = BigInt(value);
+    } else if (typeof value === "string") {
+        if (!/^-?[0-9]+$/.test(value))
+            throw TypeError(field + ": decimal string expected");
+        v = BigInt(value);
+    } else if (value && $util.isInteger(value.low) && $util.isInteger(value.high)) {
+        // A Long: two 32-bit words, read with the Long's own signedness, then
+        // range-checked against the field's like any other value
+        if (value.low < -0x80000000 || value.low > 0xffffffff || value.high < -0x80000000 || value.high > 0xffffffff)
+            throw RangeError(field + ": Long words must be 32-bit integers");
+        const bits = (BigInt(value.high >>> 0) << BigInt(32)) | BigInt(value.low >>> 0);
+        const longUnsigned = typeof value.unsigned === "boolean" ? value.unsigned : unsigned;
+        v = longUnsigned ? bits : BigInt.asIntN(64, bits);
+    } else
+        throw TypeError(field + ": integer|bigint expected");
+    if (unsigned ? v < BigInt(0) || v > $UINT64_MAX : v < $INT64_MIN || v > $INT64_MAX)
+        throw RangeError(field + ": out of range for " + (unsigned ? "uint64" : "int64"));
+    return v;
+}
+
+// Whether a value can be written to a 64-bit field.
+function $isInt64(value, unsigned) {
+    try {
+        $toBigInt(value, unsigned, "");
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// A 64-bit field value as the low/high words protobufjs's Writer encodes.
+function $int64Bits(value, unsigned, field) {
+    const v = BigInt.asUintN(64, $toBigInt(value, unsigned, field));
+    return { low: Number(v & BigInt(0xffffffff)) | 0, high: Number(v >> BigInt(32)) | 0 };
+}
+
+// Read a varint as a bigint: at most 10 bytes, two's complement for int64.
+function $readInt64(reader, unsigned) {
+    let v = BigInt(0);
+    for (let shift = 0; ; shift += 7) {
+        if (reader.pos >= reader.len)
+            throw RangeError("index out of range: " + reader.pos + " + 1 > " + reader.len);
+        const b = reader.buf[reader.pos++];
+        v |= BigInt(b & 127) << BigInt(shift);
+        if (b < 128)
+            break;
+        if (shift === 63)
+            throw Error("invalid varint encoding");
+    }
+    v = BigInt.asUintN(64, v);
+    return unsigned ? v : BigInt.asIntN(64, v);
+}
+
+// A 64-bit field value as toObject returns it: options.longs String or Number, else bigint.
+function $int64Out(v, options, field) {
+    if (options.longs === String)
+        return v.toString();
+    if (options.longs === Number) {
+        if (v > BigInt(Number.MAX_SAFE_INTEGER) || v < -BigInt(Number.MAX_SAFE_INTEGER))
+            throw RangeError(field + ": not a safe integer; use longs: String or BigInt");
+        return Number(v);
+    }
+    return v;
+}
+
 // Exported root namespace
 const $root = $protobuf.roots["default"] || ($protobuf.roots["default"] = {});
 
@@ -484,9 +563,9 @@ export const proto = $root.proto = (() => {
          * @property {proto.Transaction.TXResult|null} [Result] Transaction Result
          * @property {proto.Transaction.TXResultCode|null} [ResultCode] Transaction ResultCode
          * @property {Array.<proto.Transaction.IReceipt>|null} [Receipts] Transaction Receipts
-         * @property {number|null} [Block] Transaction Block
-         * @property {number|null} [GasLimit] Transaction GasLimit
-         * @property {number|null} [GasMultiplier] Transaction GasMultiplier
+         * @property {bigint|number|null} [Block] Transaction Block
+         * @property {bigint|number|null} [GasLimit] Transaction GasLimit
+         * @property {bigint|number|null} [GasMultiplier] Transaction GasMultiplier
          */
 
         /**
@@ -504,6 +583,12 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.Block != null && Object.hasOwnProperty.call(this, "Block"))
+                this.Block = $toBigInt(this.Block, true, "Block");
+            if (this.GasLimit != null && Object.hasOwnProperty.call(this, "GasLimit"))
+                this.GasLimit = $toBigInt(this.GasLimit, true, "GasLimit");
+            if (this.GasMultiplier != null && Object.hasOwnProperty.call(this, "GasMultiplier"))
+                this.GasMultiplier = $toBigInt(this.GasMultiplier, true, "GasMultiplier");
         }
 
         /**
@@ -548,27 +633,27 @@ export const proto = $root.proto = (() => {
 
         /**
          * Transaction Block.
-         * @member {number} Block
+         * @member {bigint} Block
          * @memberof proto.Transaction
          * @instance
          */
-        Transaction.prototype.Block = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+        Transaction.prototype.Block = BigInt(0);
 
         /**
          * Transaction GasLimit.
-         * @member {number} GasLimit
+         * @member {bigint} GasLimit
          * @memberof proto.Transaction
          * @instance
          */
-        Transaction.prototype.GasLimit = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+        Transaction.prototype.GasLimit = BigInt(0);
 
         /**
          * Transaction GasMultiplier.
-         * @member {number} GasMultiplier
+         * @member {bigint} GasMultiplier
          * @memberof proto.Transaction
          * @instance
          */
-        Transaction.prototype.GasMultiplier = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+        Transaction.prototype.GasMultiplier = BigInt(0);
 
         /**
          * Creates a new Transaction instance using the specified properties.
@@ -611,11 +696,11 @@ export const proto = $root.proto = (() => {
                 for (let i = 0; i < message.Receipts.length; ++i)
                     $root.proto.Transaction.Receipt.encode(message.Receipts[i], writer.uint32(/* id 5, wireType 2 =*/42).fork(), q + 1).ldelim();
             if (message.Block != null && Object.hasOwnProperty.call(message, "Block"))
-                writer.uint32(/* id 6, wireType 0 =*/48).uint64(message.Block);
+                writer.uint32(/* id 6, wireType 0 =*/48).uint64($int64Bits(message.Block, true, "Block"));
             if (message.GasLimit != null && Object.hasOwnProperty.call(message, "GasLimit"))
-                writer.uint32(/* id 7, wireType 0 =*/56).uint64(message.GasLimit);
+                writer.uint32(/* id 7, wireType 0 =*/56).uint64($int64Bits(message.GasLimit, true, "GasLimit"));
             if (message.GasMultiplier != null && Object.hasOwnProperty.call(message, "GasMultiplier"))
-                writer.uint32(/* id 8, wireType 0 =*/64).uint64(message.GasMultiplier);
+                writer.uint32(/* id 8, wireType 0 =*/64).uint64($int64Bits(message.GasMultiplier, true, "GasMultiplier"));
             return writer;
         };
 
@@ -681,15 +766,15 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 6: {
-                        message.Block = reader.uint64();
+                        message.Block = $readInt64(reader, true);
                         break;
                     }
                 case 7: {
-                        message.GasLimit = reader.uint64();
+                        message.GasLimit = $readInt64(reader, true);
                         break;
                     }
                 case 8: {
-                        message.GasMultiplier = reader.uint64();
+                        message.GasMultiplier = $readInt64(reader, true);
                         break;
                     }
                 default:
@@ -834,14 +919,14 @@ export const proto = $root.proto = (() => {
                 }
             }
             if (message.Block != null && Object.hasOwnProperty.call(message, "Block"))
-                if (!$util.isInteger(message.Block) && !(message.Block && $util.isInteger(message.Block.low) && $util.isInteger(message.Block.high)))
-                    return "Block: integer|Long expected";
+                if (!$isInt64(message.Block, true))
+                    return "Block: integer|bigint expected";
             if (message.GasLimit != null && Object.hasOwnProperty.call(message, "GasLimit"))
-                if (!$util.isInteger(message.GasLimit) && !(message.GasLimit && $util.isInteger(message.GasLimit.low) && $util.isInteger(message.GasLimit.high)))
-                    return "GasLimit: integer|Long expected";
+                if (!$isInt64(message.GasLimit, true))
+                    return "GasLimit: integer|bigint expected";
             if (message.GasMultiplier != null && Object.hasOwnProperty.call(message, "GasMultiplier"))
-                if (!$util.isInteger(message.GasMultiplier) && !(message.GasMultiplier && $util.isInteger(message.GasMultiplier.low) && $util.isInteger(message.GasMultiplier.high)))
-                    return "GasMultiplier: integer|Long expected";
+                if (!$isInt64(message.GasMultiplier, true))
+                    return "GasMultiplier: integer|bigint expected";
             return null;
         };
 
@@ -1181,32 +1266,11 @@ export const proto = $root.proto = (() => {
                 }
             }
             if (object.Block != null)
-                if ($util.Long)
-                    message.Block = $util.Long.fromValue(object.Block, true);
-                else if (typeof object.Block === "string")
-                    message.Block = parseInt(object.Block, 10);
-                else if (typeof object.Block === "number")
-                    message.Block = object.Block;
-                else if (typeof object.Block === "object")
-                    message.Block = new $util.LongBits(object.Block.low >>> 0, object.Block.high >>> 0).toNumber(true);
+                message.Block = $toBigInt(object.Block, true, "Block");
             if (object.GasLimit != null)
-                if ($util.Long)
-                    message.GasLimit = $util.Long.fromValue(object.GasLimit, true);
-                else if (typeof object.GasLimit === "string")
-                    message.GasLimit = parseInt(object.GasLimit, 10);
-                else if (typeof object.GasLimit === "number")
-                    message.GasLimit = object.GasLimit;
-                else if (typeof object.GasLimit === "object")
-                    message.GasLimit = new $util.LongBits(object.GasLimit.low >>> 0, object.GasLimit.high >>> 0).toNumber(true);
+                message.GasLimit = $toBigInt(object.GasLimit, true, "GasLimit");
             if (object.GasMultiplier != null)
-                if ($util.Long)
-                    message.GasMultiplier = $util.Long.fromValue(object.GasMultiplier, true);
-                else if (typeof object.GasMultiplier === "string")
-                    message.GasMultiplier = parseInt(object.GasMultiplier, 10);
-                else if (typeof object.GasMultiplier === "number")
-                    message.GasMultiplier = object.GasMultiplier;
-                else if (typeof object.GasMultiplier === "object")
-                    message.GasMultiplier = new $util.LongBits(object.GasMultiplier.low >>> 0, object.GasMultiplier.high >>> 0).toNumber(true);
+                message.GasMultiplier = $toBigInt(object.GasMultiplier, true, "GasMultiplier");
             return message;
         };
 
@@ -1235,21 +1299,9 @@ export const proto = $root.proto = (() => {
                 object.RawData = null;
                 object.Result = options.enums === String ? "SUCCESS" : 0;
                 object.ResultCode = options.enums === String ? "Ok" : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, true);
-                    object.Block = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.Block = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, true);
-                    object.GasLimit = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.GasLimit = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, true);
-                    object.GasMultiplier = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.GasMultiplier = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.Block = $int64Out(BigInt(0), options, "Block");
+                object.GasLimit = $int64Out(BigInt(0), options, "GasLimit");
+                object.GasMultiplier = $int64Out(BigInt(0), options, "GasMultiplier");
             }
             if (message.RawData != null && Object.hasOwnProperty.call(message, "RawData"))
                 object.RawData = $root.proto.Transaction.Raw.toObject(message.RawData, options, q + 1);
@@ -1268,26 +1320,11 @@ export const proto = $root.proto = (() => {
                     object.Receipts[j] = $root.proto.Transaction.Receipt.toObject(message.Receipts[j], options, q + 1);
             }
             if (message.Block != null && Object.hasOwnProperty.call(message, "Block"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.Block = typeof message.Block === "number" ? BigInt(message.Block) : $util.Long.fromBits(message.Block.low >>> 0, message.Block.high >>> 0, true).toBigInt();
-                else if (typeof message.Block === "number")
-                    object.Block = options.longs === String ? String(message.Block) : message.Block;
-                else
-                    object.Block = options.longs === String ? $util.Long.prototype.toString.call(message.Block) : options.longs === Number ? new $util.LongBits(message.Block.low >>> 0, message.Block.high >>> 0).toNumber(true) : message.Block;
+                object.Block = $int64Out($toBigInt(message.Block, true, "Block"), options, "Block");
             if (message.GasLimit != null && Object.hasOwnProperty.call(message, "GasLimit"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.GasLimit = typeof message.GasLimit === "number" ? BigInt(message.GasLimit) : $util.Long.fromBits(message.GasLimit.low >>> 0, message.GasLimit.high >>> 0, true).toBigInt();
-                else if (typeof message.GasLimit === "number")
-                    object.GasLimit = options.longs === String ? String(message.GasLimit) : message.GasLimit;
-                else
-                    object.GasLimit = options.longs === String ? $util.Long.prototype.toString.call(message.GasLimit) : options.longs === Number ? new $util.LongBits(message.GasLimit.low >>> 0, message.GasLimit.high >>> 0).toNumber(true) : message.GasLimit;
+                object.GasLimit = $int64Out($toBigInt(message.GasLimit, true, "GasLimit"), options, "GasLimit");
             if (message.GasMultiplier != null && Object.hasOwnProperty.call(message, "GasMultiplier"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.GasMultiplier = typeof message.GasMultiplier === "number" ? BigInt(message.GasMultiplier) : $util.Long.fromBits(message.GasMultiplier.low >>> 0, message.GasMultiplier.high >>> 0, true).toBigInt();
-                else if (typeof message.GasMultiplier === "number")
-                    object.GasMultiplier = options.longs === String ? String(message.GasMultiplier) : message.GasMultiplier;
-                else
-                    object.GasMultiplier = options.longs === String ? $util.Long.prototype.toString.call(message.GasMultiplier) : options.longs === Number ? new $util.LongBits(message.GasMultiplier.low >>> 0, message.GasMultiplier.high >>> 0).toNumber(true) : message.GasMultiplier;
+                object.GasMultiplier = $int64Out($toBigInt(message.GasMultiplier, true, "GasMultiplier"), options, "GasMultiplier");
             return object;
         };
 
@@ -1482,7 +1519,7 @@ export const proto = $root.proto = (() => {
              * @memberof proto.Transaction
              * @interface IKDAFee
              * @property {Uint8Array|null} [KDA] KDAFee KDA
-             * @property {number|null} [Amount] KDAFee Amount
+             * @property {bigint|number|null} [Amount] KDAFee Amount
              */
 
             /**
@@ -1498,6 +1535,8 @@ export const proto = $root.proto = (() => {
                     for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                         if (properties[keys[i]] != null && keys[i] !== "__proto__")
                             this[keys[i]] = properties[keys[i]];
+                if (this.Amount != null && Object.hasOwnProperty.call(this, "Amount"))
+                    this.Amount = $toBigInt(this.Amount, false, "Amount");
             }
 
             /**
@@ -1510,11 +1549,11 @@ export const proto = $root.proto = (() => {
 
             /**
              * KDAFee Amount.
-             * @member {number} Amount
+             * @member {bigint} Amount
              * @memberof proto.Transaction.KDAFee
              * @instance
              */
-            KDAFee.prototype.Amount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+            KDAFee.prototype.Amount = BigInt(0);
 
             /**
              * Creates a new KDAFee instance using the specified properties.
@@ -1547,7 +1586,7 @@ export const proto = $root.proto = (() => {
                 if (message.KDA != null && Object.hasOwnProperty.call(message, "KDA"))
                     writer.uint32(/* id 1, wireType 2 =*/10).bytes(message.KDA);
                 if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                    writer.uint32(/* id 2, wireType 0 =*/16).int64(message.Amount);
+                    writer.uint32(/* id 2, wireType 0 =*/16).int64($int64Bits(message.Amount, false, "Amount"));
                 return writer;
             };
 
@@ -1593,7 +1632,7 @@ export const proto = $root.proto = (() => {
                             break;
                         }
                     case 2: {
-                            message.Amount = reader.int64();
+                            message.Amount = $readInt64(reader, false);
                             break;
                         }
                     default:
@@ -1639,8 +1678,8 @@ export const proto = $root.proto = (() => {
                     if (!(message.KDA && typeof message.KDA.length === "number" || $util.isString(message.KDA)))
                         return "KDA: buffer expected";
                 if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                    if (!$util.isInteger(message.Amount) && !(message.Amount && $util.isInteger(message.Amount.low) && $util.isInteger(message.Amount.high)))
-                        return "Amount: integer|Long expected";
+                    if (!$isInt64(message.Amount, false))
+                        return "Amount: integer|bigint expected";
                 return null;
             };
 
@@ -1668,14 +1707,7 @@ export const proto = $root.proto = (() => {
                     else if (object.KDA.length >= 0)
                         message.KDA = object.KDA;
                 if (object.Amount != null)
-                    if ($util.Long)
-                        message.Amount = $util.Long.fromValue(object.Amount, false);
-                    else if (typeof object.Amount === "string")
-                        message.Amount = parseInt(object.Amount, 10);
-                    else if (typeof object.Amount === "number")
-                        message.Amount = object.Amount;
-                    else if (typeof object.Amount === "object")
-                        message.Amount = new $util.LongBits(object.Amount.low >>> 0, object.Amount.high >>> 0).toNumber();
+                    message.Amount = $toBigInt(object.Amount, false, "Amount");
                 return message;
             };
 
@@ -1704,21 +1736,12 @@ export const proto = $root.proto = (() => {
                         if (options.bytes !== Array)
                             object.KDA = $util.newBuffer(object.KDA);
                     }
-                    if ($util.Long) {
-                        let long = new $util.Long(0, 0, false);
-                        object.Amount = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                    } else
-                        object.Amount = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                    object.Amount = $int64Out(BigInt(0), options, "Amount");
                 }
                 if (message.KDA != null && Object.hasOwnProperty.call(message, "KDA"))
                     object.KDA = options.bytes === String ? $util.base64.encode(message.KDA, 0, message.KDA.length) : options.bytes === Array ? Array.prototype.slice.call(message.KDA) : message.KDA;
                 if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                        object.Amount = typeof message.Amount === "number" ? BigInt(message.Amount) : $util.Long.fromBits(message.Amount.low >>> 0, message.Amount.high >>> 0, false).toBigInt();
-                    else if (typeof message.Amount === "number")
-                        object.Amount = options.longs === String ? String(message.Amount) : message.Amount;
-                    else
-                        object.Amount = options.longs === String ? $util.Long.prototype.toString.call(message.Amount) : options.longs === Number ? new $util.LongBits(message.Amount.low >>> 0, message.Amount.high >>> 0).toNumber() : message.Amount;
+                    object.Amount = $int64Out($toBigInt(message.Amount, false, "Amount"), options, "Amount");
                 return object;
             };
 
@@ -1757,13 +1780,13 @@ export const proto = $root.proto = (() => {
              * Properties of a Raw.
              * @memberof proto.Transaction
              * @interface IRaw
-             * @property {number|null} [Nonce] Raw Nonce
+             * @property {bigint|number|null} [Nonce] Raw Nonce
              * @property {Uint8Array|null} [Sender] Raw Sender
              * @property {Array.<proto.ITXContract>|null} [Contract] Raw Contract
              * @property {number|null} [PermissionID] Raw PermissionID
              * @property {Array.<Uint8Array>|null} [Data] Raw Data
-             * @property {number|null} [KAppFee] Raw KAppFee
-             * @property {number|null} [BandwidthFee] Raw BandwidthFee
+             * @property {bigint|number|null} [KAppFee] Raw KAppFee
+             * @property {bigint|number|null} [BandwidthFee] Raw BandwidthFee
              * @property {number|null} [Version] Raw Version
              * @property {Uint8Array|null} [ChainID] Raw ChainID
              * @property {proto.Transaction.IKDAFee|null} [KDAFee] Raw KDAFee
@@ -1784,15 +1807,21 @@ export const proto = $root.proto = (() => {
                     for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                         if (properties[keys[i]] != null && keys[i] !== "__proto__")
                             this[keys[i]] = properties[keys[i]];
+                if (this.Nonce != null && Object.hasOwnProperty.call(this, "Nonce"))
+                    this.Nonce = $toBigInt(this.Nonce, true, "Nonce");
+                if (this.KAppFee != null && Object.hasOwnProperty.call(this, "KAppFee"))
+                    this.KAppFee = $toBigInt(this.KAppFee, false, "KAppFee");
+                if (this.BandwidthFee != null && Object.hasOwnProperty.call(this, "BandwidthFee"))
+                    this.BandwidthFee = $toBigInt(this.BandwidthFee, false, "BandwidthFee");
             }
 
             /**
              * Raw Nonce.
-             * @member {number} Nonce
+             * @member {bigint} Nonce
              * @memberof proto.Transaction.Raw
              * @instance
              */
-            Raw.prototype.Nonce = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+            Raw.prototype.Nonce = BigInt(0);
 
             /**
              * Raw Sender.
@@ -1828,19 +1857,19 @@ export const proto = $root.proto = (() => {
 
             /**
              * Raw KAppFee.
-             * @member {number} KAppFee
+             * @member {bigint} KAppFee
              * @memberof proto.Transaction.Raw
              * @instance
              */
-            Raw.prototype.KAppFee = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+            Raw.prototype.KAppFee = BigInt(0);
 
             /**
              * Raw BandwidthFee.
-             * @member {number} BandwidthFee
+             * @member {bigint} BandwidthFee
              * @memberof proto.Transaction.Raw
              * @instance
              */
-            Raw.prototype.BandwidthFee = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+            Raw.prototype.BandwidthFee = BigInt(0);
 
             /**
              * Raw Version.
@@ -1895,7 +1924,7 @@ export const proto = $root.proto = (() => {
                 if (q > $util.recursionLimit)
                     throw Error("max depth exceeded");
                 if (message.Nonce != null && Object.hasOwnProperty.call(message, "Nonce"))
-                    writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.Nonce);
+                    writer.uint32(/* id 1, wireType 0 =*/8).uint64($int64Bits(message.Nonce, true, "Nonce"));
                 if (message.Sender != null && Object.hasOwnProperty.call(message, "Sender"))
                     writer.uint32(/* id 2, wireType 2 =*/18).bytes(message.Sender);
                 if (message.Contract != null && message.Contract.length)
@@ -1907,9 +1936,9 @@ export const proto = $root.proto = (() => {
                     for (let i = 0; i < message.Data.length; ++i)
                         writer.uint32(/* id 10, wireType 2 =*/82).bytes(message.Data[i]);
                 if (message.KAppFee != null && Object.hasOwnProperty.call(message, "KAppFee"))
-                    writer.uint32(/* id 13, wireType 0 =*/104).int64(message.KAppFee);
+                    writer.uint32(/* id 13, wireType 0 =*/104).int64($int64Bits(message.KAppFee, false, "KAppFee"));
                 if (message.BandwidthFee != null && Object.hasOwnProperty.call(message, "BandwidthFee"))
-                    writer.uint32(/* id 14, wireType 0 =*/112).int64(message.BandwidthFee);
+                    writer.uint32(/* id 14, wireType 0 =*/112).int64($int64Bits(message.BandwidthFee, false, "BandwidthFee"));
                 if (message.Version != null && Object.hasOwnProperty.call(message, "Version"))
                     writer.uint32(/* id 15, wireType 0 =*/120).uint32(message.Version);
                 if (message.ChainID != null && Object.hasOwnProperty.call(message, "ChainID"))
@@ -1957,7 +1986,7 @@ export const proto = $root.proto = (() => {
                         break;
                     switch (tag >>> 3) {
                     case 1: {
-                            message.Nonce = reader.uint64();
+                            message.Nonce = $readInt64(reader, true);
                             break;
                         }
                     case 2: {
@@ -1981,11 +2010,11 @@ export const proto = $root.proto = (() => {
                             break;
                         }
                     case 13: {
-                            message.KAppFee = reader.int64();
+                            message.KAppFee = $readInt64(reader, false);
                             break;
                         }
                     case 14: {
-                            message.BandwidthFee = reader.int64();
+                            message.BandwidthFee = $readInt64(reader, false);
                             break;
                         }
                     case 15: {
@@ -2040,8 +2069,8 @@ export const proto = $root.proto = (() => {
                 if (long > $util.recursionLimit)
                     return "maximum nesting depth exceeded";
                 if (message.Nonce != null && Object.hasOwnProperty.call(message, "Nonce"))
-                    if (!$util.isInteger(message.Nonce) && !(message.Nonce && $util.isInteger(message.Nonce.low) && $util.isInteger(message.Nonce.high)))
-                        return "Nonce: integer|Long expected";
+                    if (!$isInt64(message.Nonce, true))
+                        return "Nonce: integer|bigint expected";
                 if (message.Sender != null && Object.hasOwnProperty.call(message, "Sender"))
                     if (!(message.Sender && typeof message.Sender.length === "number" || $util.isString(message.Sender)))
                         return "Sender: buffer expected";
@@ -2065,11 +2094,11 @@ export const proto = $root.proto = (() => {
                             return "Data: buffer[] expected";
                 }
                 if (message.KAppFee != null && Object.hasOwnProperty.call(message, "KAppFee"))
-                    if (!$util.isInteger(message.KAppFee) && !(message.KAppFee && $util.isInteger(message.KAppFee.low) && $util.isInteger(message.KAppFee.high)))
-                        return "KAppFee: integer|Long expected";
+                    if (!$isInt64(message.KAppFee, false))
+                        return "KAppFee: integer|bigint expected";
                 if (message.BandwidthFee != null && Object.hasOwnProperty.call(message, "BandwidthFee"))
-                    if (!$util.isInteger(message.BandwidthFee) && !(message.BandwidthFee && $util.isInteger(message.BandwidthFee.low) && $util.isInteger(message.BandwidthFee.high)))
-                        return "BandwidthFee: integer|Long expected";
+                    if (!$isInt64(message.BandwidthFee, false))
+                        return "BandwidthFee: integer|bigint expected";
                 if (message.Version != null && Object.hasOwnProperty.call(message, "Version"))
                     if (!$util.isInteger(message.Version))
                         return "Version: integer expected";
@@ -2103,14 +2132,7 @@ export const proto = $root.proto = (() => {
                     throw Error("maximum nesting depth exceeded");
                 let message = new $root.proto.Transaction.Raw();
                 if (object.Nonce != null)
-                    if ($util.Long)
-                        message.Nonce = $util.Long.fromValue(object.Nonce, true);
-                    else if (typeof object.Nonce === "string")
-                        message.Nonce = parseInt(object.Nonce, 10);
-                    else if (typeof object.Nonce === "number")
-                        message.Nonce = object.Nonce;
-                    else if (typeof object.Nonce === "object")
-                        message.Nonce = new $util.LongBits(object.Nonce.low >>> 0, object.Nonce.high >>> 0).toNumber(true);
+                    message.Nonce = $toBigInt(object.Nonce, true, "Nonce");
                 if (object.Sender != null)
                     if (typeof object.Sender === "string")
                         $util.base64.decode(object.Sender, message.Sender = $util.newBuffer($util.base64.length(object.Sender)), 0);
@@ -2139,23 +2161,9 @@ export const proto = $root.proto = (() => {
                             message.Data[i] = object.Data[i];
                 }
                 if (object.KAppFee != null)
-                    if ($util.Long)
-                        message.KAppFee = $util.Long.fromValue(object.KAppFee, false);
-                    else if (typeof object.KAppFee === "string")
-                        message.KAppFee = parseInt(object.KAppFee, 10);
-                    else if (typeof object.KAppFee === "number")
-                        message.KAppFee = object.KAppFee;
-                    else if (typeof object.KAppFee === "object")
-                        message.KAppFee = new $util.LongBits(object.KAppFee.low >>> 0, object.KAppFee.high >>> 0).toNumber();
+                    message.KAppFee = $toBigInt(object.KAppFee, false, "KAppFee");
                 if (object.BandwidthFee != null)
-                    if ($util.Long)
-                        message.BandwidthFee = $util.Long.fromValue(object.BandwidthFee, false);
-                    else if (typeof object.BandwidthFee === "string")
-                        message.BandwidthFee = parseInt(object.BandwidthFee, 10);
-                    else if (typeof object.BandwidthFee === "number")
-                        message.BandwidthFee = object.BandwidthFee;
-                    else if (typeof object.BandwidthFee === "object")
-                        message.BandwidthFee = new $util.LongBits(object.BandwidthFee.low >>> 0, object.BandwidthFee.high >>> 0).toNumber();
+                    message.BandwidthFee = $toBigInt(object.BandwidthFee, false, "BandwidthFee");
                 if (object.Version != null)
                     message.Version = object.Version >>> 0;
                 if (object.ChainID != null)
@@ -2193,11 +2201,7 @@ export const proto = $root.proto = (() => {
                     object.Data = [];
                 }
                 if (options.defaults) {
-                    if ($util.Long) {
-                        let long = new $util.Long(0, 0, true);
-                        object.Nonce = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                    } else
-                        object.Nonce = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                    object.Nonce = $int64Out(BigInt(0), options, "Nonce");
                     if (options.bytes === String)
                         object.Sender = "";
                     else {
@@ -2206,16 +2210,8 @@ export const proto = $root.proto = (() => {
                             object.Sender = $util.newBuffer(object.Sender);
                     }
                     object.PermissionID = 0;
-                    if ($util.Long) {
-                        let long = new $util.Long(0, 0, false);
-                        object.KAppFee = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                    } else
-                        object.KAppFee = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                    if ($util.Long) {
-                        let long = new $util.Long(0, 0, false);
-                        object.BandwidthFee = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                    } else
-                        object.BandwidthFee = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                    object.KAppFee = $int64Out(BigInt(0), options, "KAppFee");
+                    object.BandwidthFee = $int64Out(BigInt(0), options, "BandwidthFee");
                     object.Version = 0;
                     if (options.bytes === String)
                         object.ChainID = "";
@@ -2227,12 +2223,7 @@ export const proto = $root.proto = (() => {
                     object.KDAFee = null;
                 }
                 if (message.Nonce != null && Object.hasOwnProperty.call(message, "Nonce"))
-                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                        object.Nonce = typeof message.Nonce === "number" ? BigInt(message.Nonce) : $util.Long.fromBits(message.Nonce.low >>> 0, message.Nonce.high >>> 0, true).toBigInt();
-                    else if (typeof message.Nonce === "number")
-                        object.Nonce = options.longs === String ? String(message.Nonce) : message.Nonce;
-                    else
-                        object.Nonce = options.longs === String ? $util.Long.prototype.toString.call(message.Nonce) : options.longs === Number ? new $util.LongBits(message.Nonce.low >>> 0, message.Nonce.high >>> 0).toNumber(true) : message.Nonce;
+                    object.Nonce = $int64Out($toBigInt(message.Nonce, true, "Nonce"), options, "Nonce");
                 if (message.Sender != null && Object.hasOwnProperty.call(message, "Sender"))
                     object.Sender = options.bytes === String ? $util.base64.encode(message.Sender, 0, message.Sender.length) : options.bytes === Array ? Array.prototype.slice.call(message.Sender) : message.Sender;
                 if (message.Contract && message.Contract.length) {
@@ -2248,19 +2239,9 @@ export const proto = $root.proto = (() => {
                         object.Data[j] = options.bytes === String ? $util.base64.encode(message.Data[j], 0, message.Data[j].length) : options.bytes === Array ? Array.prototype.slice.call(message.Data[j]) : message.Data[j];
                 }
                 if (message.KAppFee != null && Object.hasOwnProperty.call(message, "KAppFee"))
-                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                        object.KAppFee = typeof message.KAppFee === "number" ? BigInt(message.KAppFee) : $util.Long.fromBits(message.KAppFee.low >>> 0, message.KAppFee.high >>> 0, false).toBigInt();
-                    else if (typeof message.KAppFee === "number")
-                        object.KAppFee = options.longs === String ? String(message.KAppFee) : message.KAppFee;
-                    else
-                        object.KAppFee = options.longs === String ? $util.Long.prototype.toString.call(message.KAppFee) : options.longs === Number ? new $util.LongBits(message.KAppFee.low >>> 0, message.KAppFee.high >>> 0).toNumber() : message.KAppFee;
+                    object.KAppFee = $int64Out($toBigInt(message.KAppFee, false, "KAppFee"), options, "KAppFee");
                 if (message.BandwidthFee != null && Object.hasOwnProperty.call(message, "BandwidthFee"))
-                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                        object.BandwidthFee = typeof message.BandwidthFee === "number" ? BigInt(message.BandwidthFee) : $util.Long.fromBits(message.BandwidthFee.low >>> 0, message.BandwidthFee.high >>> 0, false).toBigInt();
-                    else if (typeof message.BandwidthFee === "number")
-                        object.BandwidthFee = options.longs === String ? String(message.BandwidthFee) : message.BandwidthFee;
-                    else
-                        object.BandwidthFee = options.longs === String ? $util.Long.prototype.toString.call(message.BandwidthFee) : options.longs === Number ? new $util.LongBits(message.BandwidthFee.low >>> 0, message.BandwidthFee.high >>> 0).toNumber() : message.BandwidthFee;
+                    object.BandwidthFee = $int64Out($toBigInt(message.BandwidthFee, false, "BandwidthFee"), options, "BandwidthFee");
                 if (message.Version != null && Object.hasOwnProperty.call(message, "Version"))
                     object.Version = message.Version;
                 if (message.ChainID != null && Object.hasOwnProperty.call(message, "ChainID"))
@@ -2556,9 +2537,9 @@ export const proto = $root.proto = (() => {
          * @interface ITransferContract
          * @property {Uint8Array|null} [ToAddress] TransferContract ToAddress
          * @property {Uint8Array|null} [AssetID] TransferContract AssetID
-         * @property {number|null} [Amount] TransferContract Amount
-         * @property {number|null} [KDARoyalties] TransferContract KDARoyalties
-         * @property {number|null} [KLVRoyalties] TransferContract KLVRoyalties
+         * @property {bigint|number|null} [Amount] TransferContract Amount
+         * @property {bigint|number|null} [KDARoyalties] TransferContract KDARoyalties
+         * @property {bigint|number|null} [KLVRoyalties] TransferContract KLVRoyalties
          */
 
         /**
@@ -2574,6 +2555,12 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.Amount != null && Object.hasOwnProperty.call(this, "Amount"))
+                this.Amount = $toBigInt(this.Amount, false, "Amount");
+            if (this.KDARoyalties != null && Object.hasOwnProperty.call(this, "KDARoyalties"))
+                this.KDARoyalties = $toBigInt(this.KDARoyalties, false, "KDARoyalties");
+            if (this.KLVRoyalties != null && Object.hasOwnProperty.call(this, "KLVRoyalties"))
+                this.KLVRoyalties = $toBigInt(this.KLVRoyalties, false, "KLVRoyalties");
         }
 
         /**
@@ -2594,27 +2581,27 @@ export const proto = $root.proto = (() => {
 
         /**
          * TransferContract Amount.
-         * @member {number} Amount
+         * @member {bigint} Amount
          * @memberof proto.TransferContract
          * @instance
          */
-        TransferContract.prototype.Amount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        TransferContract.prototype.Amount = BigInt(0);
 
         /**
          * TransferContract KDARoyalties.
-         * @member {number} KDARoyalties
+         * @member {bigint} KDARoyalties
          * @memberof proto.TransferContract
          * @instance
          */
-        TransferContract.prototype.KDARoyalties = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        TransferContract.prototype.KDARoyalties = BigInt(0);
 
         /**
          * TransferContract KLVRoyalties.
-         * @member {number} KLVRoyalties
+         * @member {bigint} KLVRoyalties
          * @memberof proto.TransferContract
          * @instance
          */
-        TransferContract.prototype.KLVRoyalties = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        TransferContract.prototype.KLVRoyalties = BigInt(0);
 
         /**
          * Creates a new TransferContract instance using the specified properties.
@@ -2649,11 +2636,11 @@ export const proto = $root.proto = (() => {
             if (message.AssetID != null && Object.hasOwnProperty.call(message, "AssetID"))
                 writer.uint32(/* id 2, wireType 2 =*/18).bytes(message.AssetID);
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                writer.uint32(/* id 3, wireType 0 =*/24).int64(message.Amount);
+                writer.uint32(/* id 3, wireType 0 =*/24).int64($int64Bits(message.Amount, false, "Amount"));
             if (message.KDARoyalties != null && Object.hasOwnProperty.call(message, "KDARoyalties"))
-                writer.uint32(/* id 4, wireType 0 =*/32).int64(message.KDARoyalties);
+                writer.uint32(/* id 4, wireType 0 =*/32).int64($int64Bits(message.KDARoyalties, false, "KDARoyalties"));
             if (message.KLVRoyalties != null && Object.hasOwnProperty.call(message, "KLVRoyalties"))
-                writer.uint32(/* id 5, wireType 0 =*/40).int64(message.KLVRoyalties);
+                writer.uint32(/* id 5, wireType 0 =*/40).int64($int64Bits(message.KLVRoyalties, false, "KLVRoyalties"));
             return writer;
         };
 
@@ -2703,15 +2690,15 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 3: {
-                        message.Amount = reader.int64();
+                        message.Amount = $readInt64(reader, false);
                         break;
                     }
                 case 4: {
-                        message.KDARoyalties = reader.int64();
+                        message.KDARoyalties = $readInt64(reader, false);
                         break;
                     }
                 case 5: {
-                        message.KLVRoyalties = reader.int64();
+                        message.KLVRoyalties = $readInt64(reader, false);
                         break;
                     }
                 default:
@@ -2760,14 +2747,14 @@ export const proto = $root.proto = (() => {
                 if (!(message.AssetID && typeof message.AssetID.length === "number" || $util.isString(message.AssetID)))
                     return "AssetID: buffer expected";
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (!$util.isInteger(message.Amount) && !(message.Amount && $util.isInteger(message.Amount.low) && $util.isInteger(message.Amount.high)))
-                    return "Amount: integer|Long expected";
+                if (!$isInt64(message.Amount, false))
+                    return "Amount: integer|bigint expected";
             if (message.KDARoyalties != null && Object.hasOwnProperty.call(message, "KDARoyalties"))
-                if (!$util.isInteger(message.KDARoyalties) && !(message.KDARoyalties && $util.isInteger(message.KDARoyalties.low) && $util.isInteger(message.KDARoyalties.high)))
-                    return "KDARoyalties: integer|Long expected";
+                if (!$isInt64(message.KDARoyalties, false))
+                    return "KDARoyalties: integer|bigint expected";
             if (message.KLVRoyalties != null && Object.hasOwnProperty.call(message, "KLVRoyalties"))
-                if (!$util.isInteger(message.KLVRoyalties) && !(message.KLVRoyalties && $util.isInteger(message.KLVRoyalties.low) && $util.isInteger(message.KLVRoyalties.high)))
-                    return "KLVRoyalties: integer|Long expected";
+                if (!$isInt64(message.KLVRoyalties, false))
+                    return "KLVRoyalties: integer|bigint expected";
             return null;
         };
 
@@ -2800,32 +2787,11 @@ export const proto = $root.proto = (() => {
                 else if (object.AssetID.length >= 0)
                     message.AssetID = object.AssetID;
             if (object.Amount != null)
-                if ($util.Long)
-                    message.Amount = $util.Long.fromValue(object.Amount, false);
-                else if (typeof object.Amount === "string")
-                    message.Amount = parseInt(object.Amount, 10);
-                else if (typeof object.Amount === "number")
-                    message.Amount = object.Amount;
-                else if (typeof object.Amount === "object")
-                    message.Amount = new $util.LongBits(object.Amount.low >>> 0, object.Amount.high >>> 0).toNumber();
+                message.Amount = $toBigInt(object.Amount, false, "Amount");
             if (object.KDARoyalties != null)
-                if ($util.Long)
-                    message.KDARoyalties = $util.Long.fromValue(object.KDARoyalties, false);
-                else if (typeof object.KDARoyalties === "string")
-                    message.KDARoyalties = parseInt(object.KDARoyalties, 10);
-                else if (typeof object.KDARoyalties === "number")
-                    message.KDARoyalties = object.KDARoyalties;
-                else if (typeof object.KDARoyalties === "object")
-                    message.KDARoyalties = new $util.LongBits(object.KDARoyalties.low >>> 0, object.KDARoyalties.high >>> 0).toNumber();
+                message.KDARoyalties = $toBigInt(object.KDARoyalties, false, "KDARoyalties");
             if (object.KLVRoyalties != null)
-                if ($util.Long)
-                    message.KLVRoyalties = $util.Long.fromValue(object.KLVRoyalties, false);
-                else if (typeof object.KLVRoyalties === "string")
-                    message.KLVRoyalties = parseInt(object.KLVRoyalties, 10);
-                else if (typeof object.KLVRoyalties === "number")
-                    message.KLVRoyalties = object.KLVRoyalties;
-                else if (typeof object.KLVRoyalties === "object")
-                    message.KLVRoyalties = new $util.LongBits(object.KLVRoyalties.low >>> 0, object.KLVRoyalties.high >>> 0).toNumber();
+                message.KLVRoyalties = $toBigInt(object.KLVRoyalties, false, "KLVRoyalties");
             return message;
         };
 
@@ -2861,47 +2827,20 @@ export const proto = $root.proto = (() => {
                     if (options.bytes !== Array)
                         object.AssetID = $util.newBuffer(object.AssetID);
                 }
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.Amount = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.Amount = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.KDARoyalties = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.KDARoyalties = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.KLVRoyalties = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.KLVRoyalties = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.Amount = $int64Out(BigInt(0), options, "Amount");
+                object.KDARoyalties = $int64Out(BigInt(0), options, "KDARoyalties");
+                object.KLVRoyalties = $int64Out(BigInt(0), options, "KLVRoyalties");
             }
             if (message.ToAddress != null && Object.hasOwnProperty.call(message, "ToAddress"))
                 object.ToAddress = options.bytes === String ? $util.base64.encode(message.ToAddress, 0, message.ToAddress.length) : options.bytes === Array ? Array.prototype.slice.call(message.ToAddress) : message.ToAddress;
             if (message.AssetID != null && Object.hasOwnProperty.call(message, "AssetID"))
                 object.AssetID = options.bytes === String ? $util.base64.encode(message.AssetID, 0, message.AssetID.length) : options.bytes === Array ? Array.prototype.slice.call(message.AssetID) : message.AssetID;
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.Amount = typeof message.Amount === "number" ? BigInt(message.Amount) : $util.Long.fromBits(message.Amount.low >>> 0, message.Amount.high >>> 0, false).toBigInt();
-                else if (typeof message.Amount === "number")
-                    object.Amount = options.longs === String ? String(message.Amount) : message.Amount;
-                else
-                    object.Amount = options.longs === String ? $util.Long.prototype.toString.call(message.Amount) : options.longs === Number ? new $util.LongBits(message.Amount.low >>> 0, message.Amount.high >>> 0).toNumber() : message.Amount;
+                object.Amount = $int64Out($toBigInt(message.Amount, false, "Amount"), options, "Amount");
             if (message.KDARoyalties != null && Object.hasOwnProperty.call(message, "KDARoyalties"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.KDARoyalties = typeof message.KDARoyalties === "number" ? BigInt(message.KDARoyalties) : $util.Long.fromBits(message.KDARoyalties.low >>> 0, message.KDARoyalties.high >>> 0, false).toBigInt();
-                else if (typeof message.KDARoyalties === "number")
-                    object.KDARoyalties = options.longs === String ? String(message.KDARoyalties) : message.KDARoyalties;
-                else
-                    object.KDARoyalties = options.longs === String ? $util.Long.prototype.toString.call(message.KDARoyalties) : options.longs === Number ? new $util.LongBits(message.KDARoyalties.low >>> 0, message.KDARoyalties.high >>> 0).toNumber() : message.KDARoyalties;
+                object.KDARoyalties = $int64Out($toBigInt(message.KDARoyalties, false, "KDARoyalties"), options, "KDARoyalties");
             if (message.KLVRoyalties != null && Object.hasOwnProperty.call(message, "KLVRoyalties"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.KLVRoyalties = typeof message.KLVRoyalties === "number" ? BigInt(message.KLVRoyalties) : $util.Long.fromBits(message.KLVRoyalties.low >>> 0, message.KLVRoyalties.high >>> 0, false).toBigInt();
-                else if (typeof message.KLVRoyalties === "number")
-                    object.KLVRoyalties = options.longs === String ? String(message.KLVRoyalties) : message.KLVRoyalties;
-                else
-                    object.KLVRoyalties = options.longs === String ? $util.Long.prototype.toString.call(message.KLVRoyalties) : options.longs === Number ? new $util.LongBits(message.KLVRoyalties.low >>> 0, message.KLVRoyalties.high >>> 0).toNumber() : message.KLVRoyalties;
+                object.KLVRoyalties = $int64Out($toBigInt(message.KLVRoyalties, false, "KLVRoyalties"), options, "KLVRoyalties");
             return object;
         };
 
@@ -2947,8 +2886,8 @@ export const proto = $root.proto = (() => {
          * @property {string|null} [Logo] CreateAssetContract Logo
          * @property {Object.<string,string>|null} [URIs] CreateAssetContract URIs
          * @property {number|null} [Precision] CreateAssetContract Precision
-         * @property {number|null} [InitialSupply] CreateAssetContract InitialSupply
-         * @property {number|null} [MaxSupply] CreateAssetContract MaxSupply
+         * @property {bigint|number|null} [InitialSupply] CreateAssetContract InitialSupply
+         * @property {bigint|number|null} [MaxSupply] CreateAssetContract MaxSupply
          * @property {proto.IRoyaltiesInfo|null} [Royalties] CreateAssetContract Royalties
          * @property {proto.IPropertiesInfo|null} [Properties] CreateAssetContract Properties
          * @property {proto.IAttributesInfo|null} [Attributes] CreateAssetContract Attributes
@@ -2972,6 +2911,10 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.InitialSupply != null && Object.hasOwnProperty.call(this, "InitialSupply"))
+                this.InitialSupply = $toBigInt(this.InitialSupply, false, "InitialSupply");
+            if (this.MaxSupply != null && Object.hasOwnProperty.call(this, "MaxSupply"))
+                this.MaxSupply = $toBigInt(this.MaxSupply, false, "MaxSupply");
         }
 
         /**
@@ -3032,19 +2975,19 @@ export const proto = $root.proto = (() => {
 
         /**
          * CreateAssetContract InitialSupply.
-         * @member {number} InitialSupply
+         * @member {bigint} InitialSupply
          * @memberof proto.CreateAssetContract
          * @instance
          */
-        CreateAssetContract.prototype.InitialSupply = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        CreateAssetContract.prototype.InitialSupply = BigInt(0);
 
         /**
          * CreateAssetContract MaxSupply.
-         * @member {number} MaxSupply
+         * @member {bigint} MaxSupply
          * @memberof proto.CreateAssetContract
          * @instance
          */
-        CreateAssetContract.prototype.MaxSupply = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        CreateAssetContract.prototype.MaxSupply = BigInt(0);
 
         /**
          * CreateAssetContract Royalties.
@@ -3138,9 +3081,9 @@ export const proto = $root.proto = (() => {
             if (message.Precision != null && Object.hasOwnProperty.call(message, "Precision"))
                 writer.uint32(/* id 7, wireType 0 =*/56).uint32(message.Precision);
             if (message.InitialSupply != null && Object.hasOwnProperty.call(message, "InitialSupply"))
-                writer.uint32(/* id 8, wireType 0 =*/64).int64(message.InitialSupply);
+                writer.uint32(/* id 8, wireType 0 =*/64).int64($int64Bits(message.InitialSupply, false, "InitialSupply"));
             if (message.MaxSupply != null && Object.hasOwnProperty.call(message, "MaxSupply"))
-                writer.uint32(/* id 9, wireType 0 =*/72).int64(message.MaxSupply);
+                writer.uint32(/* id 9, wireType 0 =*/72).int64($int64Bits(message.MaxSupply, false, "MaxSupply"));
             if (message.Royalties != null && Object.hasOwnProperty.call(message, "Royalties"))
                 $root.proto.RoyaltiesInfo.encode(message.Royalties, writer.uint32(/* id 10, wireType 2 =*/82).fork(), q + 1).ldelim();
             if (message.Properties != null && Object.hasOwnProperty.call(message, "Properties"))
@@ -3244,11 +3187,11 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 8: {
-                        message.InitialSupply = reader.int64();
+                        message.InitialSupply = $readInt64(reader, false);
                         break;
                     }
                 case 9: {
-                        message.MaxSupply = reader.int64();
+                        message.MaxSupply = $readInt64(reader, false);
                         break;
                     }
                 case 10: {
@@ -3349,11 +3292,11 @@ export const proto = $root.proto = (() => {
                 if (!$util.isInteger(message.Precision))
                     return "Precision: integer expected";
             if (message.InitialSupply != null && Object.hasOwnProperty.call(message, "InitialSupply"))
-                if (!$util.isInteger(message.InitialSupply) && !(message.InitialSupply && $util.isInteger(message.InitialSupply.low) && $util.isInteger(message.InitialSupply.high)))
-                    return "InitialSupply: integer|Long expected";
+                if (!$isInt64(message.InitialSupply, false))
+                    return "InitialSupply: integer|bigint expected";
             if (message.MaxSupply != null && Object.hasOwnProperty.call(message, "MaxSupply"))
-                if (!$util.isInteger(message.MaxSupply) && !(message.MaxSupply && $util.isInteger(message.MaxSupply.low) && $util.isInteger(message.MaxSupply.high)))
-                    return "MaxSupply: integer|Long expected";
+                if (!$isInt64(message.MaxSupply, false))
+                    return "MaxSupply: integer|bigint expected";
             if (message.Royalties != null && Object.hasOwnProperty.call(message, "Royalties")) {
                 let error = $root.proto.RoyaltiesInfo.verify(message.Royalties, long + 1);
                 if (error)
@@ -3457,23 +3400,9 @@ export const proto = $root.proto = (() => {
             if (object.Precision != null)
                 message.Precision = object.Precision >>> 0;
             if (object.InitialSupply != null)
-                if ($util.Long)
-                    message.InitialSupply = $util.Long.fromValue(object.InitialSupply, false);
-                else if (typeof object.InitialSupply === "string")
-                    message.InitialSupply = parseInt(object.InitialSupply, 10);
-                else if (typeof object.InitialSupply === "number")
-                    message.InitialSupply = object.InitialSupply;
-                else if (typeof object.InitialSupply === "object")
-                    message.InitialSupply = new $util.LongBits(object.InitialSupply.low >>> 0, object.InitialSupply.high >>> 0).toNumber();
+                message.InitialSupply = $toBigInt(object.InitialSupply, false, "InitialSupply");
             if (object.MaxSupply != null)
-                if ($util.Long)
-                    message.MaxSupply = $util.Long.fromValue(object.MaxSupply, false);
-                else if (typeof object.MaxSupply === "string")
-                    message.MaxSupply = parseInt(object.MaxSupply, 10);
-                else if (typeof object.MaxSupply === "number")
-                    message.MaxSupply = object.MaxSupply;
-                else if (typeof object.MaxSupply === "object")
-                    message.MaxSupply = new $util.LongBits(object.MaxSupply.low >>> 0, object.MaxSupply.high >>> 0).toNumber();
+                message.MaxSupply = $toBigInt(object.MaxSupply, false, "MaxSupply");
             if (object.Royalties != null) {
                 if (!$util.isObject(object.Royalties))
                     throw TypeError(".proto.CreateAssetContract.Royalties: object expected");
@@ -3558,16 +3487,8 @@ export const proto = $root.proto = (() => {
                 }
                 object.Logo = "";
                 object.Precision = 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.InitialSupply = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.InitialSupply = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.MaxSupply = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.MaxSupply = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.InitialSupply = $int64Out(BigInt(0), options, "InitialSupply");
+                object.MaxSupply = $int64Out(BigInt(0), options, "MaxSupply");
                 object.Royalties = null;
                 object.Properties = null;
                 object.Attributes = null;
@@ -3602,19 +3523,9 @@ export const proto = $root.proto = (() => {
             if (message.Precision != null && Object.hasOwnProperty.call(message, "Precision"))
                 object.Precision = message.Precision;
             if (message.InitialSupply != null && Object.hasOwnProperty.call(message, "InitialSupply"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.InitialSupply = typeof message.InitialSupply === "number" ? BigInt(message.InitialSupply) : $util.Long.fromBits(message.InitialSupply.low >>> 0, message.InitialSupply.high >>> 0, false).toBigInt();
-                else if (typeof message.InitialSupply === "number")
-                    object.InitialSupply = options.longs === String ? String(message.InitialSupply) : message.InitialSupply;
-                else
-                    object.InitialSupply = options.longs === String ? $util.Long.prototype.toString.call(message.InitialSupply) : options.longs === Number ? new $util.LongBits(message.InitialSupply.low >>> 0, message.InitialSupply.high >>> 0).toNumber() : message.InitialSupply;
+                object.InitialSupply = $int64Out($toBigInt(message.InitialSupply, false, "InitialSupply"), options, "InitialSupply");
             if (message.MaxSupply != null && Object.hasOwnProperty.call(message, "MaxSupply"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.MaxSupply = typeof message.MaxSupply === "number" ? BigInt(message.MaxSupply) : $util.Long.fromBits(message.MaxSupply.low >>> 0, message.MaxSupply.high >>> 0, false).toBigInt();
-                else if (typeof message.MaxSupply === "number")
-                    object.MaxSupply = options.longs === String ? String(message.MaxSupply) : message.MaxSupply;
-                else
-                    object.MaxSupply = options.longs === String ? $util.Long.prototype.toString.call(message.MaxSupply) : options.longs === Number ? new $util.LongBits(message.MaxSupply.low >>> 0, message.MaxSupply.high >>> 0).toNumber() : message.MaxSupply;
+                object.MaxSupply = $int64Out($toBigInt(message.MaxSupply, false, "MaxSupply"), options, "MaxSupply");
             if (message.Royalties != null && Object.hasOwnProperty.call(message, "Royalties"))
                 object.Royalties = $root.proto.RoyaltiesInfo.toObject(message.Royalties, options, q + 1);
             if (message.Properties != null && Object.hasOwnProperty.call(message, "Properties"))
@@ -5054,11 +4965,11 @@ export const proto = $root.proto = (() => {
          * @interface IRoyaltiesInfo
          * @property {Uint8Array|null} [Address] RoyaltiesInfo Address
          * @property {Array.<proto.IRoyaltyInfo>|null} [TransferPercentage] RoyaltiesInfo TransferPercentage
-         * @property {number|null} [TransferFixed] RoyaltiesInfo TransferFixed
+         * @property {bigint|number|null} [TransferFixed] RoyaltiesInfo TransferFixed
          * @property {number|null} [MarketPercentage] RoyaltiesInfo MarketPercentage
-         * @property {number|null} [MarketFixed] RoyaltiesInfo MarketFixed
+         * @property {bigint|number|null} [MarketFixed] RoyaltiesInfo MarketFixed
          * @property {Object.<string,proto.IRoyaltySplitInfo>|null} [SplitRoyalties] RoyaltiesInfo SplitRoyalties
-         * @property {number|null} [ITOFixed] RoyaltiesInfo ITOFixed
+         * @property {bigint|number|null} [ITOFixed] RoyaltiesInfo ITOFixed
          * @property {number|null} [ITOPercentage] RoyaltiesInfo ITOPercentage
          */
 
@@ -5077,6 +4988,12 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.TransferFixed != null && Object.hasOwnProperty.call(this, "TransferFixed"))
+                this.TransferFixed = $toBigInt(this.TransferFixed, false, "TransferFixed");
+            if (this.MarketFixed != null && Object.hasOwnProperty.call(this, "MarketFixed"))
+                this.MarketFixed = $toBigInt(this.MarketFixed, false, "MarketFixed");
+            if (this.ITOFixed != null && Object.hasOwnProperty.call(this, "ITOFixed"))
+                this.ITOFixed = $toBigInt(this.ITOFixed, false, "ITOFixed");
         }
 
         /**
@@ -5097,11 +5014,11 @@ export const proto = $root.proto = (() => {
 
         /**
          * RoyaltiesInfo TransferFixed.
-         * @member {number} TransferFixed
+         * @member {bigint} TransferFixed
          * @memberof proto.RoyaltiesInfo
          * @instance
          */
-        RoyaltiesInfo.prototype.TransferFixed = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        RoyaltiesInfo.prototype.TransferFixed = BigInt(0);
 
         /**
          * RoyaltiesInfo MarketPercentage.
@@ -5113,11 +5030,11 @@ export const proto = $root.proto = (() => {
 
         /**
          * RoyaltiesInfo MarketFixed.
-         * @member {number} MarketFixed
+         * @member {bigint} MarketFixed
          * @memberof proto.RoyaltiesInfo
          * @instance
          */
-        RoyaltiesInfo.prototype.MarketFixed = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        RoyaltiesInfo.prototype.MarketFixed = BigInt(0);
 
         /**
          * RoyaltiesInfo SplitRoyalties.
@@ -5129,11 +5046,11 @@ export const proto = $root.proto = (() => {
 
         /**
          * RoyaltiesInfo ITOFixed.
-         * @member {number} ITOFixed
+         * @member {bigint} ITOFixed
          * @memberof proto.RoyaltiesInfo
          * @instance
          */
-        RoyaltiesInfo.prototype.ITOFixed = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        RoyaltiesInfo.prototype.ITOFixed = BigInt(0);
 
         /**
          * RoyaltiesInfo ITOPercentage.
@@ -5177,18 +5094,18 @@ export const proto = $root.proto = (() => {
                 for (let i = 0; i < message.TransferPercentage.length; ++i)
                     $root.proto.RoyaltyInfo.encode(message.TransferPercentage[i], writer.uint32(/* id 2, wireType 2 =*/18).fork(), q + 1).ldelim();
             if (message.TransferFixed != null && Object.hasOwnProperty.call(message, "TransferFixed"))
-                writer.uint32(/* id 3, wireType 0 =*/24).int64(message.TransferFixed);
+                writer.uint32(/* id 3, wireType 0 =*/24).int64($int64Bits(message.TransferFixed, false, "TransferFixed"));
             if (message.MarketPercentage != null && Object.hasOwnProperty.call(message, "MarketPercentage"))
                 writer.uint32(/* id 4, wireType 0 =*/32).uint32(message.MarketPercentage);
             if (message.MarketFixed != null && Object.hasOwnProperty.call(message, "MarketFixed"))
-                writer.uint32(/* id 5, wireType 0 =*/40).int64(message.MarketFixed);
+                writer.uint32(/* id 5, wireType 0 =*/40).int64($int64Bits(message.MarketFixed, false, "MarketFixed"));
             if (message.SplitRoyalties != null && Object.hasOwnProperty.call(message, "SplitRoyalties"))
                 for (let keys = Object.keys(message.SplitRoyalties), i = 0; i < keys.length; ++i) {
                     writer.uint32(/* id 6, wireType 2 =*/50).fork().uint32(/* id 1, wireType 2 =*/10).string(keys[i]);
                     $root.proto.RoyaltySplitInfo.encode(message.SplitRoyalties[keys[i]], writer.uint32(/* id 2, wireType 2 =*/18).fork(), q + 1).ldelim().ldelim();
                 }
             if (message.ITOFixed != null && Object.hasOwnProperty.call(message, "ITOFixed"))
-                writer.uint32(/* id 7, wireType 0 =*/56).int64(message.ITOFixed);
+                writer.uint32(/* id 7, wireType 0 =*/56).int64($int64Bits(message.ITOFixed, false, "ITOFixed"));
             if (message.ITOPercentage != null && Object.hasOwnProperty.call(message, "ITOPercentage"))
                 writer.uint32(/* id 8, wireType 0 =*/64).uint32(message.ITOPercentage);
             return writer;
@@ -5242,7 +5159,7 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 3: {
-                        message.TransferFixed = reader.int64();
+                        message.TransferFixed = $readInt64(reader, false);
                         break;
                     }
                 case 4: {
@@ -5250,7 +5167,7 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 5: {
-                        message.MarketFixed = reader.int64();
+                        message.MarketFixed = $readInt64(reader, false);
                         break;
                     }
                 case 6: {
@@ -5279,7 +5196,7 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 7: {
-                        message.ITOFixed = reader.int64();
+                        message.ITOFixed = $readInt64(reader, false);
                         break;
                     }
                 case 8: {
@@ -5338,14 +5255,14 @@ export const proto = $root.proto = (() => {
                 }
             }
             if (message.TransferFixed != null && Object.hasOwnProperty.call(message, "TransferFixed"))
-                if (!$util.isInteger(message.TransferFixed) && !(message.TransferFixed && $util.isInteger(message.TransferFixed.low) && $util.isInteger(message.TransferFixed.high)))
-                    return "TransferFixed: integer|Long expected";
+                if (!$isInt64(message.TransferFixed, false))
+                    return "TransferFixed: integer|bigint expected";
             if (message.MarketPercentage != null && Object.hasOwnProperty.call(message, "MarketPercentage"))
                 if (!$util.isInteger(message.MarketPercentage))
                     return "MarketPercentage: integer expected";
             if (message.MarketFixed != null && Object.hasOwnProperty.call(message, "MarketFixed"))
-                if (!$util.isInteger(message.MarketFixed) && !(message.MarketFixed && $util.isInteger(message.MarketFixed.low) && $util.isInteger(message.MarketFixed.high)))
-                    return "MarketFixed: integer|Long expected";
+                if (!$isInt64(message.MarketFixed, false))
+                    return "MarketFixed: integer|bigint expected";
             if (message.SplitRoyalties != null && Object.hasOwnProperty.call(message, "SplitRoyalties")) {
                 if (!$util.isObject(message.SplitRoyalties))
                     return "SplitRoyalties: object expected";
@@ -5357,8 +5274,8 @@ export const proto = $root.proto = (() => {
                 }
             }
             if (message.ITOFixed != null && Object.hasOwnProperty.call(message, "ITOFixed"))
-                if (!$util.isInteger(message.ITOFixed) && !(message.ITOFixed && $util.isInteger(message.ITOFixed.low) && $util.isInteger(message.ITOFixed.high)))
-                    return "ITOFixed: integer|Long expected";
+                if (!$isInt64(message.ITOFixed, false))
+                    return "ITOFixed: integer|bigint expected";
             if (message.ITOPercentage != null && Object.hasOwnProperty.call(message, "ITOPercentage"))
                 if (!$util.isInteger(message.ITOPercentage))
                     return "ITOPercentage: integer expected";
@@ -5399,25 +5316,11 @@ export const proto = $root.proto = (() => {
                 }
             }
             if (object.TransferFixed != null)
-                if ($util.Long)
-                    message.TransferFixed = $util.Long.fromValue(object.TransferFixed, false);
-                else if (typeof object.TransferFixed === "string")
-                    message.TransferFixed = parseInt(object.TransferFixed, 10);
-                else if (typeof object.TransferFixed === "number")
-                    message.TransferFixed = object.TransferFixed;
-                else if (typeof object.TransferFixed === "object")
-                    message.TransferFixed = new $util.LongBits(object.TransferFixed.low >>> 0, object.TransferFixed.high >>> 0).toNumber();
+                message.TransferFixed = $toBigInt(object.TransferFixed, false, "TransferFixed");
             if (object.MarketPercentage != null)
                 message.MarketPercentage = object.MarketPercentage >>> 0;
             if (object.MarketFixed != null)
-                if ($util.Long)
-                    message.MarketFixed = $util.Long.fromValue(object.MarketFixed, false);
-                else if (typeof object.MarketFixed === "string")
-                    message.MarketFixed = parseInt(object.MarketFixed, 10);
-                else if (typeof object.MarketFixed === "number")
-                    message.MarketFixed = object.MarketFixed;
-                else if (typeof object.MarketFixed === "object")
-                    message.MarketFixed = new $util.LongBits(object.MarketFixed.low >>> 0, object.MarketFixed.high >>> 0).toNumber();
+                message.MarketFixed = $toBigInt(object.MarketFixed, false, "MarketFixed");
             if (object.SplitRoyalties) {
                 if (!$util.isObject(object.SplitRoyalties))
                     throw TypeError(".proto.RoyaltiesInfo.SplitRoyalties: object expected");
@@ -5431,14 +5334,7 @@ export const proto = $root.proto = (() => {
                 }
             }
             if (object.ITOFixed != null)
-                if ($util.Long)
-                    message.ITOFixed = $util.Long.fromValue(object.ITOFixed, false);
-                else if (typeof object.ITOFixed === "string")
-                    message.ITOFixed = parseInt(object.ITOFixed, 10);
-                else if (typeof object.ITOFixed === "number")
-                    message.ITOFixed = object.ITOFixed;
-                else if (typeof object.ITOFixed === "object")
-                    message.ITOFixed = new $util.LongBits(object.ITOFixed.low >>> 0, object.ITOFixed.high >>> 0).toNumber();
+                message.ITOFixed = $toBigInt(object.ITOFixed, false, "ITOFixed");
             if (object.ITOPercentage != null)
                 message.ITOPercentage = object.ITOPercentage >>> 0;
             return message;
@@ -5473,22 +5369,10 @@ export const proto = $root.proto = (() => {
                     if (options.bytes !== Array)
                         object.Address = $util.newBuffer(object.Address);
                 }
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.TransferFixed = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.TransferFixed = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.TransferFixed = $int64Out(BigInt(0), options, "TransferFixed");
                 object.MarketPercentage = 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.MarketFixed = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.MarketFixed = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.ITOFixed = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.ITOFixed = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.MarketFixed = $int64Out(BigInt(0), options, "MarketFixed");
+                object.ITOFixed = $int64Out(BigInt(0), options, "ITOFixed");
                 object.ITOPercentage = 0;
             }
             if (message.Address != null && Object.hasOwnProperty.call(message, "Address"))
@@ -5499,21 +5383,11 @@ export const proto = $root.proto = (() => {
                     object.TransferPercentage[j] = $root.proto.RoyaltyInfo.toObject(message.TransferPercentage[j], options, q + 1);
             }
             if (message.TransferFixed != null && Object.hasOwnProperty.call(message, "TransferFixed"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.TransferFixed = typeof message.TransferFixed === "number" ? BigInt(message.TransferFixed) : $util.Long.fromBits(message.TransferFixed.low >>> 0, message.TransferFixed.high >>> 0, false).toBigInt();
-                else if (typeof message.TransferFixed === "number")
-                    object.TransferFixed = options.longs === String ? String(message.TransferFixed) : message.TransferFixed;
-                else
-                    object.TransferFixed = options.longs === String ? $util.Long.prototype.toString.call(message.TransferFixed) : options.longs === Number ? new $util.LongBits(message.TransferFixed.low >>> 0, message.TransferFixed.high >>> 0).toNumber() : message.TransferFixed;
+                object.TransferFixed = $int64Out($toBigInt(message.TransferFixed, false, "TransferFixed"), options, "TransferFixed");
             if (message.MarketPercentage != null && Object.hasOwnProperty.call(message, "MarketPercentage"))
                 object.MarketPercentage = message.MarketPercentage;
             if (message.MarketFixed != null && Object.hasOwnProperty.call(message, "MarketFixed"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.MarketFixed = typeof message.MarketFixed === "number" ? BigInt(message.MarketFixed) : $util.Long.fromBits(message.MarketFixed.low >>> 0, message.MarketFixed.high >>> 0, false).toBigInt();
-                else if (typeof message.MarketFixed === "number")
-                    object.MarketFixed = options.longs === String ? String(message.MarketFixed) : message.MarketFixed;
-                else
-                    object.MarketFixed = options.longs === String ? $util.Long.prototype.toString.call(message.MarketFixed) : options.longs === Number ? new $util.LongBits(message.MarketFixed.low >>> 0, message.MarketFixed.high >>> 0).toNumber() : message.MarketFixed;
+                object.MarketFixed = $int64Out($toBigInt(message.MarketFixed, false, "MarketFixed"), options, "MarketFixed");
             let keys2;
             if (message.SplitRoyalties && (keys2 = Object.keys(message.SplitRoyalties)).length) {
                 object.SplitRoyalties = {};
@@ -5524,12 +5398,7 @@ export const proto = $root.proto = (() => {
                 }
             }
             if (message.ITOFixed != null && Object.hasOwnProperty.call(message, "ITOFixed"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.ITOFixed = typeof message.ITOFixed === "number" ? BigInt(message.ITOFixed) : $util.Long.fromBits(message.ITOFixed.low >>> 0, message.ITOFixed.high >>> 0, false).toBigInt();
-                else if (typeof message.ITOFixed === "number")
-                    object.ITOFixed = options.longs === String ? String(message.ITOFixed) : message.ITOFixed;
-                else
-                    object.ITOFixed = options.longs === String ? $util.Long.prototype.toString.call(message.ITOFixed) : options.longs === Number ? new $util.LongBits(message.ITOFixed.low >>> 0, message.ITOFixed.high >>> 0).toNumber() : message.ITOFixed;
+                object.ITOFixed = $int64Out($toBigInt(message.ITOFixed, false, "ITOFixed"), options, "ITOFixed");
             if (message.ITOPercentage != null && Object.hasOwnProperty.call(message, "ITOPercentage"))
                 object.ITOPercentage = message.ITOPercentage;
             return object;
@@ -5913,7 +5782,7 @@ export const proto = $root.proto = (() => {
          * Properties of a RoyaltyInfo.
          * @memberof proto
          * @interface IRoyaltyInfo
-         * @property {number|null} [Amount] RoyaltyInfo Amount
+         * @property {bigint|number|null} [Amount] RoyaltyInfo Amount
          * @property {number|null} [Percentage] RoyaltyInfo Percentage
          */
 
@@ -5930,15 +5799,17 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.Amount != null && Object.hasOwnProperty.call(this, "Amount"))
+                this.Amount = $toBigInt(this.Amount, false, "Amount");
         }
 
         /**
          * RoyaltyInfo Amount.
-         * @member {number} Amount
+         * @member {bigint} Amount
          * @memberof proto.RoyaltyInfo
          * @instance
          */
-        RoyaltyInfo.prototype.Amount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        RoyaltyInfo.prototype.Amount = BigInt(0);
 
         /**
          * RoyaltyInfo Percentage.
@@ -5977,7 +5848,7 @@ export const proto = $root.proto = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                writer.uint32(/* id 1, wireType 0 =*/8).int64(message.Amount);
+                writer.uint32(/* id 1, wireType 0 =*/8).int64($int64Bits(message.Amount, false, "Amount"));
             if (message.Percentage != null && Object.hasOwnProperty.call(message, "Percentage"))
                 writer.uint32(/* id 2, wireType 0 =*/16).uint32(message.Percentage);
             return writer;
@@ -6021,7 +5892,7 @@ export const proto = $root.proto = (() => {
                     break;
                 switch (tag >>> 3) {
                 case 1: {
-                        message.Amount = reader.int64();
+                        message.Amount = $readInt64(reader, false);
                         break;
                     }
                 case 2: {
@@ -6068,8 +5939,8 @@ export const proto = $root.proto = (() => {
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (!$util.isInteger(message.Amount) && !(message.Amount && $util.isInteger(message.Amount.low) && $util.isInteger(message.Amount.high)))
-                    return "Amount: integer|Long expected";
+                if (!$isInt64(message.Amount, false))
+                    return "Amount: integer|bigint expected";
             if (message.Percentage != null && Object.hasOwnProperty.call(message, "Percentage"))
                 if (!$util.isInteger(message.Percentage))
                     return "Percentage: integer expected";
@@ -6095,14 +5966,7 @@ export const proto = $root.proto = (() => {
                 throw Error("maximum nesting depth exceeded");
             let message = new $root.proto.RoyaltyInfo();
             if (object.Amount != null)
-                if ($util.Long)
-                    message.Amount = $util.Long.fromValue(object.Amount, false);
-                else if (typeof object.Amount === "string")
-                    message.Amount = parseInt(object.Amount, 10);
-                else if (typeof object.Amount === "number")
-                    message.Amount = object.Amount;
-                else if (typeof object.Amount === "object")
-                    message.Amount = new $util.LongBits(object.Amount.low >>> 0, object.Amount.high >>> 0).toNumber();
+                message.Amount = $toBigInt(object.Amount, false, "Amount");
             if (object.Percentage != null)
                 message.Percentage = object.Percentage >>> 0;
             return message;
@@ -6126,20 +5990,11 @@ export const proto = $root.proto = (() => {
                 throw Error("max depth exceeded");
             let object = {};
             if (options.defaults) {
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.Amount = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.Amount = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.Amount = $int64Out(BigInt(0), options, "Amount");
                 object.Percentage = 0;
             }
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.Amount = typeof message.Amount === "number" ? BigInt(message.Amount) : $util.Long.fromBits(message.Amount.low >>> 0, message.Amount.high >>> 0, false).toBigInt();
-                else if (typeof message.Amount === "number")
-                    object.Amount = options.longs === String ? String(message.Amount) : message.Amount;
-                else
-                    object.Amount = options.longs === String ? $util.Long.prototype.toString.call(message.Amount) : options.longs === Number ? new $util.LongBits(message.Amount.low >>> 0, message.Amount.high >>> 0).toNumber() : message.Amount;
+                object.Amount = $int64Out($toBigInt(message.Amount, false, "Amount"), options, "Amount");
             if (message.Percentage != null && Object.hasOwnProperty.call(message, "Percentage"))
                 object.Percentage = message.Percentage;
             return object;
@@ -6181,7 +6036,7 @@ export const proto = $root.proto = (() => {
          * @memberof proto
          * @interface IFreezeContract
          * @property {Uint8Array|null} [AssetID] FreezeContract AssetID
-         * @property {number|null} [Amount] FreezeContract Amount
+         * @property {bigint|number|null} [Amount] FreezeContract Amount
          */
 
         /**
@@ -6197,6 +6052,8 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.Amount != null && Object.hasOwnProperty.call(this, "Amount"))
+                this.Amount = $toBigInt(this.Amount, false, "Amount");
         }
 
         /**
@@ -6209,11 +6066,11 @@ export const proto = $root.proto = (() => {
 
         /**
          * FreezeContract Amount.
-         * @member {number} Amount
+         * @member {bigint} Amount
          * @memberof proto.FreezeContract
          * @instance
          */
-        FreezeContract.prototype.Amount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        FreezeContract.prototype.Amount = BigInt(0);
 
         /**
          * Creates a new FreezeContract instance using the specified properties.
@@ -6246,7 +6103,7 @@ export const proto = $root.proto = (() => {
             if (message.AssetID != null && Object.hasOwnProperty.call(message, "AssetID"))
                 writer.uint32(/* id 1, wireType 2 =*/10).bytes(message.AssetID);
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                writer.uint32(/* id 2, wireType 0 =*/16).int64(message.Amount);
+                writer.uint32(/* id 2, wireType 0 =*/16).int64($int64Bits(message.Amount, false, "Amount"));
             return writer;
         };
 
@@ -6292,7 +6149,7 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 2: {
-                        message.Amount = reader.int64();
+                        message.Amount = $readInt64(reader, false);
                         break;
                     }
                 default:
@@ -6338,8 +6195,8 @@ export const proto = $root.proto = (() => {
                 if (!(message.AssetID && typeof message.AssetID.length === "number" || $util.isString(message.AssetID)))
                     return "AssetID: buffer expected";
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (!$util.isInteger(message.Amount) && !(message.Amount && $util.isInteger(message.Amount.low) && $util.isInteger(message.Amount.high)))
-                    return "Amount: integer|Long expected";
+                if (!$isInt64(message.Amount, false))
+                    return "Amount: integer|bigint expected";
             return null;
         };
 
@@ -6367,14 +6224,7 @@ export const proto = $root.proto = (() => {
                 else if (object.AssetID.length >= 0)
                     message.AssetID = object.AssetID;
             if (object.Amount != null)
-                if ($util.Long)
-                    message.Amount = $util.Long.fromValue(object.Amount, false);
-                else if (typeof object.Amount === "string")
-                    message.Amount = parseInt(object.Amount, 10);
-                else if (typeof object.Amount === "number")
-                    message.Amount = object.Amount;
-                else if (typeof object.Amount === "object")
-                    message.Amount = new $util.LongBits(object.Amount.low >>> 0, object.Amount.high >>> 0).toNumber();
+                message.Amount = $toBigInt(object.Amount, false, "Amount");
             return message;
         };
 
@@ -6403,21 +6253,12 @@ export const proto = $root.proto = (() => {
                     if (options.bytes !== Array)
                         object.AssetID = $util.newBuffer(object.AssetID);
                 }
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.Amount = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.Amount = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.Amount = $int64Out(BigInt(0), options, "Amount");
             }
             if (message.AssetID != null && Object.hasOwnProperty.call(message, "AssetID"))
                 object.AssetID = options.bytes === String ? $util.base64.encode(message.AssetID, 0, message.AssetID.length) : options.bytes === Array ? Array.prototype.slice.call(message.AssetID) : message.AssetID;
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.Amount = typeof message.Amount === "number" ? BigInt(message.Amount) : $util.Long.fromBits(message.Amount.low >>> 0, message.Amount.high >>> 0, false).toBigInt();
-                else if (typeof message.Amount === "number")
-                    object.Amount = options.longs === String ? String(message.Amount) : message.Amount;
-                else
-                    object.Amount = options.longs === String ? $util.Long.prototype.toString.call(message.Amount) : options.longs === Number ? new $util.LongBits(message.Amount.low >>> 0, message.Amount.high >>> 0).toNumber() : message.Amount;
+                object.Amount = $int64Out($toBigInt(message.Amount, false, "Amount"), options, "Amount");
             return object;
         };
 
@@ -7232,7 +7073,7 @@ export const proto = $root.proto = (() => {
          * @interface IWithdrawContract
          * @property {Uint8Array|null} [AssetID] WithdrawContract AssetID
          * @property {proto.WithdrawContract.EnumWithdrawType|null} [WithdrawType] WithdrawContract WithdrawType
-         * @property {number|null} [amount] WithdrawContract amount
+         * @property {bigint|number|null} [amount] WithdrawContract amount
          * @property {Uint8Array|null} [CurrencyID] WithdrawContract CurrencyID
          */
 
@@ -7249,6 +7090,8 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.amount != null && Object.hasOwnProperty.call(this, "amount"))
+                this.amount = $toBigInt(this.amount, false, "amount");
         }
 
         /**
@@ -7269,11 +7112,11 @@ export const proto = $root.proto = (() => {
 
         /**
          * WithdrawContract amount.
-         * @member {number} amount
+         * @member {bigint} amount
          * @memberof proto.WithdrawContract
          * @instance
          */
-        WithdrawContract.prototype.amount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        WithdrawContract.prototype.amount = BigInt(0);
 
         /**
          * WithdrawContract CurrencyID.
@@ -7316,7 +7159,7 @@ export const proto = $root.proto = (() => {
             if (message.WithdrawType != null && Object.hasOwnProperty.call(message, "WithdrawType"))
                 writer.uint32(/* id 2, wireType 0 =*/16).int32(message.WithdrawType);
             if (message.amount != null && Object.hasOwnProperty.call(message, "amount"))
-                writer.uint32(/* id 3, wireType 0 =*/24).int64(message.amount);
+                writer.uint32(/* id 3, wireType 0 =*/24).int64($int64Bits(message.amount, false, "amount"));
             if (message.CurrencyID != null && Object.hasOwnProperty.call(message, "CurrencyID"))
                 writer.uint32(/* id 4, wireType 2 =*/34).bytes(message.CurrencyID);
             return writer;
@@ -7368,7 +7211,7 @@ export const proto = $root.proto = (() => {
                         break;
                     }
                 case 3: {
-                        message.amount = reader.int64();
+                        message.amount = $readInt64(reader, false);
                         break;
                     }
                 case 4: {
@@ -7426,8 +7269,8 @@ export const proto = $root.proto = (() => {
                     break;
                 }
             if (message.amount != null && Object.hasOwnProperty.call(message, "amount"))
-                if (!$util.isInteger(message.amount) && !(message.amount && $util.isInteger(message.amount.low) && $util.isInteger(message.amount.high)))
-                    return "amount: integer|Long expected";
+                if (!$isInt64(message.amount, false))
+                    return "amount: integer|bigint expected";
             if (message.CurrencyID != null && Object.hasOwnProperty.call(message, "CurrencyID"))
                 if (!(message.CurrencyID && typeof message.CurrencyID.length === "number" || $util.isString(message.CurrencyID)))
                     return "CurrencyID: buffer expected";
@@ -7474,14 +7317,7 @@ export const proto = $root.proto = (() => {
                 break;
             }
             if (object.amount != null)
-                if ($util.Long)
-                    message.amount = $util.Long.fromValue(object.amount, false);
-                else if (typeof object.amount === "string")
-                    message.amount = parseInt(object.amount, 10);
-                else if (typeof object.amount === "number")
-                    message.amount = object.amount;
-                else if (typeof object.amount === "object")
-                    message.amount = new $util.LongBits(object.amount.low >>> 0, object.amount.high >>> 0).toNumber();
+                message.amount = $toBigInt(object.amount, false, "amount");
             if (object.CurrencyID != null)
                 if (typeof object.CurrencyID === "string")
                     $util.base64.decode(object.CurrencyID, message.CurrencyID = $util.newBuffer($util.base64.length(object.CurrencyID)), 0);
@@ -7516,11 +7352,7 @@ export const proto = $root.proto = (() => {
                         object.AssetID = $util.newBuffer(object.AssetID);
                 }
                 object.WithdrawType = options.enums === String ? "Staking" : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.amount = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.amount = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.amount = $int64Out(BigInt(0), options, "amount");
                 if (options.bytes === String)
                     object.CurrencyID = "";
                 else {
@@ -7534,12 +7366,7 @@ export const proto = $root.proto = (() => {
             if (message.WithdrawType != null && Object.hasOwnProperty.call(message, "WithdrawType"))
                 object.WithdrawType = options.enums === String ? $root.proto.WithdrawContract.EnumWithdrawType[message.WithdrawType] === undefined ? message.WithdrawType : $root.proto.WithdrawContract.EnumWithdrawType[message.WithdrawType] : message.WithdrawType;
             if (message.amount != null && Object.hasOwnProperty.call(message, "amount"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.amount = typeof message.amount === "number" ? BigInt(message.amount) : $util.Long.fromBits(message.amount.low >>> 0, message.amount.high >>> 0, false).toBigInt();
-                else if (typeof message.amount === "number")
-                    object.amount = options.longs === String ? String(message.amount) : message.amount;
-                else
-                    object.amount = options.longs === String ? $util.Long.prototype.toString.call(message.amount) : options.longs === Number ? new $util.LongBits(message.amount.low >>> 0, message.amount.high >>> 0).toNumber() : message.amount;
+                object.amount = $int64Out($toBigInt(message.amount, false, "amount"), options, "amount");
             if (message.CurrencyID != null && Object.hasOwnProperty.call(message, "CurrencyID"))
                 object.CurrencyID = options.bytes === String ? $util.base64.encode(message.CurrencyID, 0, message.CurrencyID.length) : options.bytes === Array ? Array.prototype.slice.call(message.CurrencyID) : message.CurrencyID;
             return object;
@@ -7894,8 +7721,8 @@ export const proto = $root.proto = (() => {
          * Properties of a VoteContract.
          * @memberof proto
          * @interface IVoteContract
-         * @property {number|null} [ProposalID] VoteContract ProposalID
-         * @property {number|null} [Amount] VoteContract Amount
+         * @property {bigint|number|null} [ProposalID] VoteContract ProposalID
+         * @property {bigint|number|null} [Amount] VoteContract Amount
          * @property {proto.VoteContract.EnumVoteType|null} [Type] VoteContract Type
          */
 
@@ -7912,23 +7739,27 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.ProposalID != null && Object.hasOwnProperty.call(this, "ProposalID"))
+                this.ProposalID = $toBigInt(this.ProposalID, true, "ProposalID");
+            if (this.Amount != null && Object.hasOwnProperty.call(this, "Amount"))
+                this.Amount = $toBigInt(this.Amount, false, "Amount");
         }
 
         /**
          * VoteContract ProposalID.
-         * @member {number} ProposalID
+         * @member {bigint} ProposalID
          * @memberof proto.VoteContract
          * @instance
          */
-        VoteContract.prototype.ProposalID = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+        VoteContract.prototype.ProposalID = BigInt(0);
 
         /**
          * VoteContract Amount.
-         * @member {number} Amount
+         * @member {bigint} Amount
          * @memberof proto.VoteContract
          * @instance
          */
-        VoteContract.prototype.Amount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        VoteContract.prototype.Amount = BigInt(0);
 
         /**
          * VoteContract Type.
@@ -7967,9 +7798,9 @@ export const proto = $root.proto = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             if (message.ProposalID != null && Object.hasOwnProperty.call(message, "ProposalID"))
-                writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.ProposalID);
+                writer.uint32(/* id 1, wireType 0 =*/8).uint64($int64Bits(message.ProposalID, true, "ProposalID"));
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                writer.uint32(/* id 2, wireType 0 =*/16).int64(message.Amount);
+                writer.uint32(/* id 2, wireType 0 =*/16).int64($int64Bits(message.Amount, false, "Amount"));
             if (message.Type != null && Object.hasOwnProperty.call(message, "Type"))
                 writer.uint32(/* id 3, wireType 0 =*/24).int32(message.Type);
             return writer;
@@ -8013,11 +7844,11 @@ export const proto = $root.proto = (() => {
                     break;
                 switch (tag >>> 3) {
                 case 1: {
-                        message.ProposalID = reader.uint64();
+                        message.ProposalID = $readInt64(reader, true);
                         break;
                     }
                 case 2: {
-                        message.Amount = reader.int64();
+                        message.Amount = $readInt64(reader, false);
                         break;
                     }
                 case 3: {
@@ -8064,11 +7895,11 @@ export const proto = $root.proto = (() => {
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
             if (message.ProposalID != null && Object.hasOwnProperty.call(message, "ProposalID"))
-                if (!$util.isInteger(message.ProposalID) && !(message.ProposalID && $util.isInteger(message.ProposalID.low) && $util.isInteger(message.ProposalID.high)))
-                    return "ProposalID: integer|Long expected";
+                if (!$isInt64(message.ProposalID, true))
+                    return "ProposalID: integer|bigint expected";
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (!$util.isInteger(message.Amount) && !(message.Amount && $util.isInteger(message.Amount.low) && $util.isInteger(message.Amount.high)))
-                    return "Amount: integer|Long expected";
+                if (!$isInt64(message.Amount, false))
+                    return "Amount: integer|bigint expected";
             if (message.Type != null && Object.hasOwnProperty.call(message, "Type"))
                 switch (message.Type) {
                 default:
@@ -8099,23 +7930,9 @@ export const proto = $root.proto = (() => {
                 throw Error("maximum nesting depth exceeded");
             let message = new $root.proto.VoteContract();
             if (object.ProposalID != null)
-                if ($util.Long)
-                    message.ProposalID = $util.Long.fromValue(object.ProposalID, true);
-                else if (typeof object.ProposalID === "string")
-                    message.ProposalID = parseInt(object.ProposalID, 10);
-                else if (typeof object.ProposalID === "number")
-                    message.ProposalID = object.ProposalID;
-                else if (typeof object.ProposalID === "object")
-                    message.ProposalID = new $util.LongBits(object.ProposalID.low >>> 0, object.ProposalID.high >>> 0).toNumber(true);
+                message.ProposalID = $toBigInt(object.ProposalID, true, "ProposalID");
             if (object.Amount != null)
-                if ($util.Long)
-                    message.Amount = $util.Long.fromValue(object.Amount, false);
-                else if (typeof object.Amount === "string")
-                    message.Amount = parseInt(object.Amount, 10);
-                else if (typeof object.Amount === "number")
-                    message.Amount = object.Amount;
-                else if (typeof object.Amount === "object")
-                    message.Amount = new $util.LongBits(object.Amount.low >>> 0, object.Amount.high >>> 0).toNumber();
+                message.Amount = $toBigInt(object.Amount, false, "Amount");
             switch (object.Type) {
             default:
                 if (typeof object.Type === "number") {
@@ -8153,32 +7970,14 @@ export const proto = $root.proto = (() => {
                 throw Error("max depth exceeded");
             let object = {};
             if (options.defaults) {
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, true);
-                    object.ProposalID = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.ProposalID = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.Amount = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.Amount = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.ProposalID = $int64Out(BigInt(0), options, "ProposalID");
+                object.Amount = $int64Out(BigInt(0), options, "Amount");
                 object.Type = options.enums === String ? "Yes" : 0;
             }
             if (message.ProposalID != null && Object.hasOwnProperty.call(message, "ProposalID"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.ProposalID = typeof message.ProposalID === "number" ? BigInt(message.ProposalID) : $util.Long.fromBits(message.ProposalID.low >>> 0, message.ProposalID.high >>> 0, true).toBigInt();
-                else if (typeof message.ProposalID === "number")
-                    object.ProposalID = options.longs === String ? String(message.ProposalID) : message.ProposalID;
-                else
-                    object.ProposalID = options.longs === String ? $util.Long.prototype.toString.call(message.ProposalID) : options.longs === Number ? new $util.LongBits(message.ProposalID.low >>> 0, message.ProposalID.high >>> 0).toNumber(true) : message.ProposalID;
+                object.ProposalID = $int64Out($toBigInt(message.ProposalID, true, "ProposalID"), options, "ProposalID");
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.Amount = typeof message.Amount === "number" ? BigInt(message.Amount) : $util.Long.fromBits(message.Amount.low >>> 0, message.Amount.high >>> 0, false).toBigInt();
-                else if (typeof message.Amount === "number")
-                    object.Amount = options.longs === String ? String(message.Amount) : message.Amount;
-                else
-                    object.Amount = options.longs === String ? $util.Long.prototype.toString.call(message.Amount) : options.longs === Number ? new $util.LongBits(message.Amount.low >>> 0, message.Amount.high >>> 0).toNumber() : message.Amount;
+                object.Amount = $int64Out($toBigInt(message.Amount, false, "Amount"), options, "Amount");
             if (message.Type != null && Object.hasOwnProperty.call(message, "Type"))
                 object.Type = options.enums === String ? $root.proto.VoteContract.EnumVoteType[message.Type] === undefined ? message.Type : $root.proto.VoteContract.EnumVoteType[message.Type] : message.Type;
             return object;
@@ -8233,9 +8032,9 @@ export const proto = $root.proto = (() => {
          * Properties of a CallValue.
          * @memberof proto
          * @interface ICallValue
-         * @property {number|null} [Amount] CallValue Amount
-         * @property {number|null} [KDARoyalties] CallValue KDARoyalties
-         * @property {number|null} [KLVRoyalties] CallValue KLVRoyalties
+         * @property {bigint|number|null} [Amount] CallValue Amount
+         * @property {bigint|number|null} [KDARoyalties] CallValue KDARoyalties
+         * @property {bigint|number|null} [KLVRoyalties] CallValue KLVRoyalties
          */
 
         /**
@@ -8251,31 +8050,37 @@ export const proto = $root.proto = (() => {
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
+            if (this.Amount != null && Object.hasOwnProperty.call(this, "Amount"))
+                this.Amount = $toBigInt(this.Amount, false, "Amount");
+            if (this.KDARoyalties != null && Object.hasOwnProperty.call(this, "KDARoyalties"))
+                this.KDARoyalties = $toBigInt(this.KDARoyalties, false, "KDARoyalties");
+            if (this.KLVRoyalties != null && Object.hasOwnProperty.call(this, "KLVRoyalties"))
+                this.KLVRoyalties = $toBigInt(this.KLVRoyalties, false, "KLVRoyalties");
         }
 
         /**
          * CallValue Amount.
-         * @member {number} Amount
+         * @member {bigint} Amount
          * @memberof proto.CallValue
          * @instance
          */
-        CallValue.prototype.Amount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        CallValue.prototype.Amount = BigInt(0);
 
         /**
          * CallValue KDARoyalties.
-         * @member {number} KDARoyalties
+         * @member {bigint} KDARoyalties
          * @memberof proto.CallValue
          * @instance
          */
-        CallValue.prototype.KDARoyalties = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        CallValue.prototype.KDARoyalties = BigInt(0);
 
         /**
          * CallValue KLVRoyalties.
-         * @member {number} KLVRoyalties
+         * @member {bigint} KLVRoyalties
          * @memberof proto.CallValue
          * @instance
          */
-        CallValue.prototype.KLVRoyalties = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+        CallValue.prototype.KLVRoyalties = BigInt(0);
 
         /**
          * Creates a new CallValue instance using the specified properties.
@@ -8306,11 +8111,11 @@ export const proto = $root.proto = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                writer.uint32(/* id 1, wireType 0 =*/8).int64(message.Amount);
+                writer.uint32(/* id 1, wireType 0 =*/8).int64($int64Bits(message.Amount, false, "Amount"));
             if (message.KDARoyalties != null && Object.hasOwnProperty.call(message, "KDARoyalties"))
-                writer.uint32(/* id 2, wireType 0 =*/16).int64(message.KDARoyalties);
+                writer.uint32(/* id 2, wireType 0 =*/16).int64($int64Bits(message.KDARoyalties, false, "KDARoyalties"));
             if (message.KLVRoyalties != null && Object.hasOwnProperty.call(message, "KLVRoyalties"))
-                writer.uint32(/* id 3, wireType 0 =*/24).int64(message.KLVRoyalties);
+                writer.uint32(/* id 3, wireType 0 =*/24).int64($int64Bits(message.KLVRoyalties, false, "KLVRoyalties"));
             return writer;
         };
 
@@ -8352,15 +8157,15 @@ export const proto = $root.proto = (() => {
                     break;
                 switch (tag >>> 3) {
                 case 1: {
-                        message.Amount = reader.int64();
+                        message.Amount = $readInt64(reader, false);
                         break;
                     }
                 case 2: {
-                        message.KDARoyalties = reader.int64();
+                        message.KDARoyalties = $readInt64(reader, false);
                         break;
                     }
                 case 3: {
-                        message.KLVRoyalties = reader.int64();
+                        message.KLVRoyalties = $readInt64(reader, false);
                         break;
                     }
                 default:
@@ -8403,14 +8208,14 @@ export const proto = $root.proto = (() => {
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (!$util.isInteger(message.Amount) && !(message.Amount && $util.isInteger(message.Amount.low) && $util.isInteger(message.Amount.high)))
-                    return "Amount: integer|Long expected";
+                if (!$isInt64(message.Amount, false))
+                    return "Amount: integer|bigint expected";
             if (message.KDARoyalties != null && Object.hasOwnProperty.call(message, "KDARoyalties"))
-                if (!$util.isInteger(message.KDARoyalties) && !(message.KDARoyalties && $util.isInteger(message.KDARoyalties.low) && $util.isInteger(message.KDARoyalties.high)))
-                    return "KDARoyalties: integer|Long expected";
+                if (!$isInt64(message.KDARoyalties, false))
+                    return "KDARoyalties: integer|bigint expected";
             if (message.KLVRoyalties != null && Object.hasOwnProperty.call(message, "KLVRoyalties"))
-                if (!$util.isInteger(message.KLVRoyalties) && !(message.KLVRoyalties && $util.isInteger(message.KLVRoyalties.low) && $util.isInteger(message.KLVRoyalties.high)))
-                    return "KLVRoyalties: integer|Long expected";
+                if (!$isInt64(message.KLVRoyalties, false))
+                    return "KLVRoyalties: integer|bigint expected";
             return null;
         };
 
@@ -8433,32 +8238,11 @@ export const proto = $root.proto = (() => {
                 throw Error("maximum nesting depth exceeded");
             let message = new $root.proto.CallValue();
             if (object.Amount != null)
-                if ($util.Long)
-                    message.Amount = $util.Long.fromValue(object.Amount, false);
-                else if (typeof object.Amount === "string")
-                    message.Amount = parseInt(object.Amount, 10);
-                else if (typeof object.Amount === "number")
-                    message.Amount = object.Amount;
-                else if (typeof object.Amount === "object")
-                    message.Amount = new $util.LongBits(object.Amount.low >>> 0, object.Amount.high >>> 0).toNumber();
+                message.Amount = $toBigInt(object.Amount, false, "Amount");
             if (object.KDARoyalties != null)
-                if ($util.Long)
-                    message.KDARoyalties = $util.Long.fromValue(object.KDARoyalties, false);
-                else if (typeof object.KDARoyalties === "string")
-                    message.KDARoyalties = parseInt(object.KDARoyalties, 10);
-                else if (typeof object.KDARoyalties === "number")
-                    message.KDARoyalties = object.KDARoyalties;
-                else if (typeof object.KDARoyalties === "object")
-                    message.KDARoyalties = new $util.LongBits(object.KDARoyalties.low >>> 0, object.KDARoyalties.high >>> 0).toNumber();
+                message.KDARoyalties = $toBigInt(object.KDARoyalties, false, "KDARoyalties");
             if (object.KLVRoyalties != null)
-                if ($util.Long)
-                    message.KLVRoyalties = $util.Long.fromValue(object.KLVRoyalties, false);
-                else if (typeof object.KLVRoyalties === "string")
-                    message.KLVRoyalties = parseInt(object.KLVRoyalties, 10);
-                else if (typeof object.KLVRoyalties === "number")
-                    message.KLVRoyalties = object.KLVRoyalties;
-                else if (typeof object.KLVRoyalties === "object")
-                    message.KLVRoyalties = new $util.LongBits(object.KLVRoyalties.low >>> 0, object.KLVRoyalties.high >>> 0).toNumber();
+                message.KLVRoyalties = $toBigInt(object.KLVRoyalties, false, "KLVRoyalties");
             return message;
         };
 
@@ -8480,43 +8264,16 @@ export const proto = $root.proto = (() => {
                 throw Error("max depth exceeded");
             let object = {};
             if (options.defaults) {
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.Amount = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.Amount = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.KDARoyalties = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.KDARoyalties = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.KLVRoyalties = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
-                } else
-                    object.KLVRoyalties = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.Amount = $int64Out(BigInt(0), options, "Amount");
+                object.KDARoyalties = $int64Out(BigInt(0), options, "KDARoyalties");
+                object.KLVRoyalties = $int64Out(BigInt(0), options, "KLVRoyalties");
             }
             if (message.Amount != null && Object.hasOwnProperty.call(message, "Amount"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.Amount = typeof message.Amount === "number" ? BigInt(message.Amount) : $util.Long.fromBits(message.Amount.low >>> 0, message.Amount.high >>> 0, false).toBigInt();
-                else if (typeof message.Amount === "number")
-                    object.Amount = options.longs === String ? String(message.Amount) : message.Amount;
-                else
-                    object.Amount = options.longs === String ? $util.Long.prototype.toString.call(message.Amount) : options.longs === Number ? new $util.LongBits(message.Amount.low >>> 0, message.Amount.high >>> 0).toNumber() : message.Amount;
+                object.Amount = $int64Out($toBigInt(message.Amount, false, "Amount"), options, "Amount");
             if (message.KDARoyalties != null && Object.hasOwnProperty.call(message, "KDARoyalties"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.KDARoyalties = typeof message.KDARoyalties === "number" ? BigInt(message.KDARoyalties) : $util.Long.fromBits(message.KDARoyalties.low >>> 0, message.KDARoyalties.high >>> 0, false).toBigInt();
-                else if (typeof message.KDARoyalties === "number")
-                    object.KDARoyalties = options.longs === String ? String(message.KDARoyalties) : message.KDARoyalties;
-                else
-                    object.KDARoyalties = options.longs === String ? $util.Long.prototype.toString.call(message.KDARoyalties) : options.longs === Number ? new $util.LongBits(message.KDARoyalties.low >>> 0, message.KDARoyalties.high >>> 0).toNumber() : message.KDARoyalties;
+                object.KDARoyalties = $int64Out($toBigInt(message.KDARoyalties, false, "KDARoyalties"), options, "KDARoyalties");
             if (message.KLVRoyalties != null && Object.hasOwnProperty.call(message, "KLVRoyalties"))
-                if (typeof BigInt !== "undefined" && options.longs === BigInt)
-                    object.KLVRoyalties = typeof message.KLVRoyalties === "number" ? BigInt(message.KLVRoyalties) : $util.Long.fromBits(message.KLVRoyalties.low >>> 0, message.KLVRoyalties.high >>> 0, false).toBigInt();
-                else if (typeof message.KLVRoyalties === "number")
-                    object.KLVRoyalties = options.longs === String ? String(message.KLVRoyalties) : message.KLVRoyalties;
-                else
-                    object.KLVRoyalties = options.longs === String ? $util.Long.prototype.toString.call(message.KLVRoyalties) : options.longs === Number ? new $util.LongBits(message.KLVRoyalties.low >>> 0, message.KLVRoyalties.high >>> 0).toNumber() : message.KLVRoyalties;
+                object.KLVRoyalties = $int64Out($toBigInt(message.KLVRoyalties, false, "KLVRoyalties"), options, "KLVRoyalties");
             return object;
         };
 

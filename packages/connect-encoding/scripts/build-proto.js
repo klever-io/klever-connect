@@ -6,6 +6,7 @@ const protobuf = require('protobufjs')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { rewriteInt64 } = require('./int64-bigint')
 
 const protoDir = path.join(__dirname, '../proto')
 const outDir = path.join(__dirname, '../src/proto')
@@ -75,7 +76,8 @@ if (!fs.existsSync(outDir)) {
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'klever-proto-'))
 const descriptorPath = path.join(tmpDir, 'klever.json')
-fs.writeFileSync(descriptorPath, JSON.stringify(prunedDescriptor()))
+const descriptor = prunedDescriptor()
+fs.writeFileSync(descriptorPath, JSON.stringify(descriptor))
 
 // Compile proto files to JavaScript
 console.log('Compiling proto files to JavaScript...')
@@ -85,7 +87,9 @@ pbjs.main(
     'static-module',
     '--wrap',
     'es6',
-    '--force-number', // Use numbers instead of Long
+    // 64-bit fields are rewritten to bigint below; --force-number keeps pbjs
+    // from emitting Long types the rewrite would have to undo
+    '--force-number',
     '--out',
     path.join(outDir, 'compiled.js'),
     descriptorPath,
@@ -98,6 +102,12 @@ pbjs.main(
     }
 
     console.log('Proto files compiled successfully!')
+
+    // int64/uint64 fields as bigint, read and written without Long
+    const compiledPath = path.join(outDir, 'compiled.js')
+    const rewritten = rewriteInt64(fs.readFileSync(compiledPath, 'utf8'), descriptor)
+    fs.writeFileSync(compiledPath, rewritten.source)
+    console.log(`Rewrote ${rewritten.fields} int64 fields to bigint`)
 
     // Generate TypeScript definitions
     console.log('Generating TypeScript definitions...')

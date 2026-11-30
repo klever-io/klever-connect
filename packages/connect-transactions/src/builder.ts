@@ -17,7 +17,7 @@ import type {
 } from '@klever/connect-provider'
 import { isValidAddress, isValidContractAddress } from '@klever/connect-core'
 import { Transaction } from './transaction'
-import { encodeContract, withoutDefaults } from './contract-encoder'
+import { encodeContract, int64, INT64_MAX, withoutDefaults } from './contract-encoder'
 
 import { bech32Decode, base64Encode } from '@klever/connect-encoding'
 import type { AmountLike } from '@klever/connect-provider'
@@ -40,11 +40,12 @@ export interface BuildCallOptions {
    * Fees for offline transaction building, in KLV. The SDK cannot compute them
    * offline: a fee left out is encoded as 0, and the node rejects a
    * transaction whose fees are below what it charges. Ignored by `build()`,
-   * where the node computes the fees.
+   * where the node computes the fees. Takes the fees of a transaction from
+   * `build()` as they are (`tx.RawData?.KAppFee`).
    */
   fees?: {
-    kAppFee: number
-    bandwidthFee: number
+    kAppFee?: AmountLike | null | undefined
+    bandwidthFee?: AmountLike | null | undefined
   }
   /**
    * Pay the fees in a KDA instead of KLV. Offline, `amount` must be the KDA
@@ -108,7 +109,10 @@ export class TransactionBuilder {
   private _kdaFee?: { kda: string; amount: AmountLike }
   private _permissionId?: number
   private _data?: string[]
-  private _fees?: { kAppFee: number; bandwidthFee: number }
+  private _fees?: {
+    kAppFee?: AmountLike | null | undefined
+    bandwidthFee?: AmountLike | null | undefined
+  }
   private _version?: number
 
   constructor(private provider?: IProvider) {}
@@ -1198,8 +1202,8 @@ export class TransactionBuilder {
    * @param options.version - Transaction version (defaults to 1)
    * @returns Transaction object with proto bytes ready to sign
    * @throws {ValidationError} If required parameters are missing or invalid, an
-   *   amount or fee is not a non-negative safe integer, or a contract type
-   *   cannot be built offline
+   *   amount or fee is negative, above int64, or a number that is not a safe
+   *   integer, or a contract type cannot be built offline
    *
    * @example
    * ```typescript
@@ -1294,8 +1298,8 @@ export class TransactionBuilder {
     const dataBytes = data ? data.map((d) => encoder.encode(d)) : null
 
     // TODO: compute kAppFee and bandwidthFee if not provided (KLC-1867)
-    const kAppFee = nonNegativeInt(fees?.kAppFee ?? 0, 'fees.kAppFee')
-    const bandwidthFee = nonNegativeInt(fees?.bandwidthFee ?? 0, 'fees.bandwidthFee')
+    const kAppFee = int64(fees?.kAppFee ?? 0, 'fees.kAppFee')
+    const bandwidthFee = int64(fees?.bandwidthFee ?? 0, 'fees.bandwidthFee')
     const version = validateVersion(options.version ?? this._version ?? 1)
     const kdaFeeProto = buildKdaFee(kdaFee, encoder)
 
@@ -1305,7 +1309,7 @@ export class TransactionBuilder {
     // here would make the signed bytes differ from the node's.
     return new Transaction({
       RawData: withoutDefaults({
-        Nonce: nonNegativeInt(nonce, 'nonce'),
+        Nonce: int64(nonce, 'nonce'),
         Sender: senderBytes.data,
         Contract: this.contracts.map((contract) => encodeContract(contract)),
         PermissionID: permissionId,
@@ -1483,8 +1487,7 @@ export const AMOUNT_FIELDS: ReadonlySet<string> = new Set([
   'whitelistStartTime',
 ])
 
-const INT64_MAX = 9223372036854775807n
-const INT64_MIN = -9223372036854775808n
+const INT64_MIN = -INT64_MAX - 1n
 
 /**
  * Read an amount as a bigint. Strings must be plain decimal digits: `BigInt()`
@@ -1562,8 +1565,8 @@ function buildKdaFee(
       assetId: kdaFee.kda,
     })
   }
-  const amount = nonNegativeInt(kdaFee.amount, 'kdaFee.amount')
-  if (amount === 0) {
+  const amount = int64(kdaFee.amount ?? 0, 'kdaFee.amount')
+  if (amount === 0n) {
     throw new ValidationError('kdaFee.amount must be greater than 0 for offline building', {
       kdaFee,
     })

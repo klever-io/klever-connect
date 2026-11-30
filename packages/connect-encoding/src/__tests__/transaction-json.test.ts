@@ -89,6 +89,28 @@ describe('normalizeTransactionJSON', () => {
       RawData: { Nonce: Number.MAX_SAFE_INTEGER },
     })
   })
+
+  it('should write the bigints of toObject() output as numbers', () => {
+    const json = normalizeTransactionJSON({
+      Block: 7n,
+      RawData: { Nonce: 3n, KAppFee: BigInt(Number.MAX_SAFE_INTEGER), KDAFee: { Amount: 9n } },
+    })
+
+    expect(json).toEqual({
+      Block: 7,
+      RawData: { Nonce: 3, KAppFee: Number.MAX_SAFE_INTEGER, KDAFee: { Amount: 9 } },
+    })
+    expect(() => JSON.stringify(json)).not.toThrow()
+  })
+
+  it.each([
+    ['above 2^53', 2n ** 53n + 1n],
+    ['negative', -1n],
+  ])('should reject a bigint %s', (_, value) => {
+    expect(() => normalizeTransactionJSON({ RawData: { KAppFee: value } })).toThrow(
+      'Invalid KAppFee value',
+    )
+  })
 })
 
 describe('transactionBytesToJSON', () => {
@@ -202,6 +224,23 @@ describe('transactionBytesToJSON', () => {
       'would not reach the node as it was signed',
     )
     expect(() => transactionBytesToJSON(lengthDelimited(1, implicitZero))).not.toThrow()
+  })
+
+  // RawData in field order, Sender = [1, 2, 3] (field 2) beside the 64-bit field:
+  // the explicit zero, then the same field with 5, which the node keeps
+  it.each([
+    ['Nonce (uint64)', '08001203010203', '08051203010203'],
+    ['KAppFee (int64)', '12030102036800', '12030102036805'],
+    ['KDAFee.Amount (int64, nested)', '12030102038a01050a01011000', '12030102038a01050a01011005'],
+  ])('should reject %s written explicitly as 0', (_, zero, nonZero) => {
+    // Decoded 64-bit fields are bigint, so their zero is 0n, not 0 or a Long
+    const raw = (hexBytes: string): Uint8Array =>
+      lengthDelimited(1, new Uint8Array(Buffer.from(hexBytes, 'hex')))
+
+    expect(() => transactionBytesToJSON(raw(zero))).toThrow(
+      'would not reach the node as it was signed',
+    )
+    expect(() => transactionBytesToJSON(raw(nonZero))).not.toThrow()
   })
 
   it('should accept an unknown group outside RawData', () => {

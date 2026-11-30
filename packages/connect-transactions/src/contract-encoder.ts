@@ -163,7 +163,10 @@ export function withoutDefaults<T extends object>(
 ): { [K in keyof T]?: Exclude<T[K], undefined> } {
   const out: { [k: string]: unknown } = {}
   for (const [key, value] of Object.entries(fields)) {
-    if (value === undefined || value === null || value === 0 || value === '') continue
+    // 0n: 64-bit fields are bigint
+    if (value === undefined || value === null || value === 0 || value === 0n || value === '') {
+      continue
+    }
     if (value instanceof Uint8Array && value.length === 0) continue
     if (typeof value === 'object' && !(value instanceof Uint8Array)) {
       if (Object.keys(value).length === 0) continue
@@ -181,26 +184,34 @@ function required(value: unknown, field: string): unknown {
   return value
 }
 
+export const INT64_MAX = 2n ** 63n - 1n
+
 /**
- * A non-negative int64 that fits a JS number exactly (the proto classes use
- * numbers, not Long). Rejects anything that would change in conversion.
+ * A non-negative int64 as a bigint, the type the proto classes use for 64-bit
+ * fields, so amounts above 2^53 stay exact. A number must be a safe integer:
+ * a larger one has already been rounded.
+ *
+ * @throws {ValidationError} If the value is negative, above int64, an unsafe
+ *   number or a string that is not decimal
  */
-function int64(value: unknown, field: string): number | undefined {
+export function int64(value: bigint | number | string, field: string): bigint
+export function int64(value: unknown, field: string): bigint | undefined
+export function int64(value: unknown, field: string): bigint | undefined {
   if (value === undefined || value === null) return undefined
-  let n: number
-  // A bigint outside the safe range converts to an unsafe number, which the
-  // check below rejects
+  let n: bigint
   if (typeof value === 'bigint') {
-    n = Number(value)
-  } else if (typeof value === 'number') {
     n = value
+  } else if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    n = BigInt(value)
   } else if (typeof value === 'string' && /^[0-9]+$/.test(value)) {
-    n = Number(value)
+    n = BigInt(value)
   } else {
-    throw new ValidationError(`${field} must be a non-negative safe integer`)
+    throw new ValidationError(
+      `${field} must be a non-negative bigint, safe integer or decimal string`,
+    )
   }
-  if (!Number.isSafeInteger(n) || n < 0) {
-    throw new ValidationError(`${field} must be a non-negative safe integer`)
+  if (n < 0n || n > INT64_MAX) {
+    throw new ValidationError(`${field} is out of range for int64`)
   }
   return n
 }
@@ -208,10 +219,10 @@ function int64(value: unknown, field: string): number | undefined {
 /** An enum or int32 field. */
 function int32(value: unknown, field: string): number | undefined {
   const n = int64(value, field)
-  if (n !== undefined && n > 0x7fffffff) {
+  if (n !== undefined && n > 0x7fffffffn) {
     throw new ValidationError(`${field} is out of range`)
   }
-  return n
+  return n === undefined ? undefined : Number(n)
 }
 
 /** A string sent as its UTF-8 bytes (asset IDs, as `[]byte(request.KDA)` in Go). */
@@ -259,7 +270,7 @@ function address(value: unknown, field: string): Uint8Array {
  * The smart contract call value: a `map<string, CallValue>` keyed by asset ID.
  * Keys are sorted so the same call value always encodes to the same bytes.
  */
-function callValue(value: unknown): { [k: string]: { Amount?: number } } | undefined {
+function callValue(value: unknown): { [k: string]: { Amount?: bigint } } | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw new ValidationError('callValue must map asset IDs to amounts')
@@ -267,7 +278,7 @@ function callValue(value: unknown): { [k: string]: { Amount?: number } } | undef
   const entries = Object.entries(value as Record<string, AmountLike>).sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0,
   )
-  const out: { [k: string]: { Amount?: number } } = {}
+  const out: { [k: string]: { Amount?: bigint } } = {}
   for (const [assetId, amount] of entries) {
     out[assetId] = withoutDefaults({ Amount: int64(amount, `callValue.${assetId}`) })
   }

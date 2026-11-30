@@ -158,13 +158,13 @@ export namespace proto {
         Receipts?: (proto.Transaction.IReceipt[]|null);
 
         /** Transaction Block */
-        Block?: (number|null);
+        Block?: (bigint|number|null);
 
         /** Transaction GasLimit */
-        GasLimit?: (number|null);
+        GasLimit?: (bigint|number|null);
 
         /** Transaction GasMultiplier */
-        GasMultiplier?: (number|null);
+        GasMultiplier?: (bigint|number|null);
     }
 
     /** Transaction holds all the data needed for a value transfer */
@@ -192,13 +192,13 @@ export namespace proto {
         public Receipts: proto.Transaction.IReceipt[];
 
         /** Transaction Block. */
-        public Block: number;
+        public Block: bigint;
 
         /** Transaction GasLimit. */
-        public GasLimit: number;
+        public GasLimit: bigint;
 
         /** Transaction GasMultiplier. */
-        public GasMultiplier: number;
+        public GasMultiplier: bigint;
 
         /**
          * Creates a new Transaction instance using the specified properties.
@@ -364,7 +364,7 @@ export namespace proto {
             KDA?: (Uint8Array|null);
 
             /** KDAFee Amount */
-            Amount?: (number|null);
+            Amount?: (bigint|number|null);
         }
 
         /** Represents a KDAFee. */
@@ -380,7 +380,7 @@ export namespace proto {
             public KDA: Uint8Array;
 
             /** KDAFee Amount. */
-            public Amount: number;
+            public Amount: bigint;
 
             /**
              * Creates a new KDAFee instance using the specified properties.
@@ -464,7 +464,7 @@ export namespace proto {
         interface IRaw {
 
             /** Raw Nonce */
-            Nonce?: (number|null);
+            Nonce?: (bigint|number|null);
 
             /** Raw Sender */
             Sender?: (Uint8Array|null);
@@ -479,10 +479,10 @@ export namespace proto {
             Data?: (Uint8Array[]|null);
 
             /** Raw KAppFee */
-            KAppFee?: (number|null);
+            KAppFee?: (bigint|number|null);
 
             /** Raw BandwidthFee */
-            BandwidthFee?: (number|null);
+            BandwidthFee?: (bigint|number|null);
 
             /** Raw Version */
             Version?: (number|null);
@@ -504,7 +504,7 @@ export namespace proto {
             constructor(properties?: proto.Transaction.IRaw);
 
             /** Raw Nonce. */
-            public Nonce: number;
+            public Nonce: bigint;
 
             /** Raw Sender. */
             public Sender: Uint8Array;
@@ -519,10 +519,10 @@ export namespace proto {
             public Data: Uint8Array[];
 
             /** Raw KAppFee. */
-            public KAppFee: number;
+            public KAppFee: bigint;
 
             /** Raw BandwidthFee. */
-            public BandwidthFee: number;
+            public BandwidthFee: bigint;
 
             /** Raw Version. */
             public Version: number;
@@ -719,13 +719,13 @@ export namespace proto {
         AssetID?: (Uint8Array|null);
 
         /** TransferContract Amount */
-        Amount?: (number|null);
+        Amount?: (bigint|number|null);
 
         /** TransferContract KDARoyalties */
-        KDARoyalties?: (number|null);
+        KDARoyalties?: (bigint|number|null);
 
         /** TransferContract KLVRoyalties */
-        KLVRoyalties?: (number|null);
+        KLVRoyalties?: (bigint|number|null);
     }
 
     /** TXContract available */
@@ -744,13 +744,13 @@ export namespace proto {
         public AssetID: Uint8Array;
 
         /** TransferContract Amount. */
-        public Amount: number;
+        public Amount: bigint;
 
         /** TransferContract KDARoyalties. */
-        public KDARoyalties: number;
+        public KDARoyalties: bigint;
 
         /** TransferContract KLVRoyalties. */
-        public KLVRoyalties: number;
+        public KLVRoyalties: bigint;
 
         /**
          * Creates a new TransferContract instance using the specified properties.
@@ -855,10 +855,10 @@ export namespace proto {
         Precision?: (number|null);
 
         /** CreateAssetContract InitialSupply */
-        InitialSupply?: (number|null);
+        InitialSupply?: (bigint|number|null);
 
         /** CreateAssetContract MaxSupply */
-        MaxSupply?: (number|null);
+        MaxSupply?: (bigint|number|null);
 
         /** CreateAssetContract Royalties */
         Royalties?: (proto.IRoyaltiesInfo|null);
@@ -910,10 +910,10 @@ export namespace proto {
         public Precision: number;
 
         /** CreateAssetContract InitialSupply. */
-        public InitialSupply: number;
+        public InitialSupply: bigint;
 
         /** CreateAssetContract MaxSupply. */
-        public MaxSupply: number;
+        public MaxSupply: bigint;
 
         /** CreateAssetContract Royalties. */
         public Royalties?: (proto.IRoyaltiesInfo|null);
@@ -1536,19 +1536,19 @@ export namespace proto {
         TransferPercentage?: (proto.IRoyaltyInfo[]|null);
 
         /** RoyaltiesInfo TransferFixed */
-        TransferFixed?: (number|null);
+        TransferFixed?: (bigint|number|null);
 
         /** RoyaltiesInfo MarketPercentage */
         MarketPercentage?: (number|null);
 
         /** RoyaltiesInfo MarketFixed */
-        MarketFixed?: (number|null);
+        MarketFixed?: (bigint|number|null);
 
         /** RoyaltiesInfo SplitRoyalties */
         SplitRoyalties?: ({ [k: string]: proto.IRoyaltySplitInfo }|null);
 
         /** RoyaltiesInfo ITOFixed */
-        ITOFixed?: (number|null);
+        ITOFixed?: (bigint|number|null);
 
         /** RoyaltiesInfo ITOPercentage */
         ITOPercentage?: (number|null);
@@ -1570,19 +1570,19 @@ export namespace proto {
         public TransferPercentage: proto.IRoyaltyInfo[];
 
         /** RoyaltiesInfo TransferFixed. */
-        public TransferFixed: number;
+        public TransferFixed: bigint;
 
         /** RoyaltiesInfo MarketPercentage. */
         public MarketPercentage: number;
 
         /** RoyaltiesInfo MarketFixed. */
-        public MarketFixed: number;
+        public MarketFixed: bigint;
 
         /** RoyaltiesInfo SplitRoyalties. */
         public SplitRoyalties: { [k: string]: proto.IRoyaltySplitInfo };
 
         /** RoyaltiesInfo ITOFixed. */
-        public ITOFixed: number;
+        public ITOFixed: bigint;
 
         /** RoyaltiesInfo ITOPercentage. */
         public ITOPercentage: number;
@@ -1796,7 +1796,7 @@ export namespace proto {
     interface IRoyaltyInfo {
 
         /** RoyaltyInfo Amount */
-        Amount?: (number|null);
+        Amount?: (bigint|number|null);
 
         /** RoyaltyInfo Percentage */
         Percentage?: (number|null);
@@ -1812,7 +1812,7 @@ export namespace proto {
         constructor(properties?: proto.IRoyaltyInfo);
 
         /** RoyaltyInfo Amount. */
-        public Amount: number;
+        public Amount: bigint;
 
         /** RoyaltyInfo Percentage. */
         public Percentage: number;
@@ -1902,7 +1902,7 @@ export namespace proto {
         AssetID?: (Uint8Array|null);
 
         /** FreezeContract Amount */
-        Amount?: (number|null);
+        Amount?: (bigint|number|null);
     }
 
     /** FreezeContract holds the data for a freeze transaction */
@@ -1918,7 +1918,7 @@ export namespace proto {
         public AssetID: Uint8Array;
 
         /** FreezeContract Amount. */
-        public Amount: number;
+        public Amount: bigint;
 
         /**
          * Creates a new FreezeContract instance using the specified properties.
@@ -2311,7 +2311,7 @@ export namespace proto {
         WithdrawType?: (proto.WithdrawContract.EnumWithdrawType|null);
 
         /** WithdrawContract amount */
-        amount?: (number|null);
+        amount?: (bigint|number|null);
 
         /** WithdrawContract CurrencyID */
         CurrencyID?: (Uint8Array|null);
@@ -2333,7 +2333,7 @@ export namespace proto {
         public WithdrawType: proto.WithdrawContract.EnumWithdrawType;
 
         /** WithdrawContract amount. */
-        public amount: number;
+        public amount: bigint;
 
         /** WithdrawContract CurrencyID. */
         public CurrencyID: Uint8Array;
@@ -2542,10 +2542,10 @@ export namespace proto {
     interface IVoteContract {
 
         /** VoteContract ProposalID */
-        ProposalID?: (number|null);
+        ProposalID?: (bigint|number|null);
 
         /** VoteContract Amount */
-        Amount?: (number|null);
+        Amount?: (bigint|number|null);
 
         /** VoteContract Type */
         Type?: (proto.VoteContract.EnumVoteType|null);
@@ -2561,10 +2561,10 @@ export namespace proto {
         constructor(properties?: proto.IVoteContract);
 
         /** VoteContract ProposalID. */
-        public ProposalID: number;
+        public ProposalID: bigint;
 
         /** VoteContract Amount. */
-        public Amount: number;
+        public Amount: bigint;
 
         /** VoteContract Type. */
         public Type: proto.VoteContract.EnumVoteType;
@@ -2660,13 +2660,13 @@ export namespace proto {
     interface ICallValue {
 
         /** CallValue Amount */
-        Amount?: (number|null);
+        Amount?: (bigint|number|null);
 
         /** CallValue KDARoyalties */
-        KDARoyalties?: (number|null);
+        KDARoyalties?: (bigint|number|null);
 
         /** CallValue KLVRoyalties */
-        KLVRoyalties?: (number|null);
+        KLVRoyalties?: (bigint|number|null);
     }
 
     /** Represents a CallValue. */
@@ -2679,13 +2679,13 @@ export namespace proto {
         constructor(properties?: proto.ICallValue);
 
         /** CallValue Amount. */
-        public Amount: number;
+        public Amount: bigint;
 
         /** CallValue KDARoyalties. */
-        public KDARoyalties: number;
+        public KDARoyalties: bigint;
 
         /** CallValue KLVRoyalties. */
-        public KLVRoyalties: number;
+        public KLVRoyalties: bigint;
 
         /**
          * Creates a new CallValue instance using the specified properties.
