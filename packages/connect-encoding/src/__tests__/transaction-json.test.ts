@@ -89,6 +89,28 @@ describe('normalizeTransactionJSON', () => {
       RawData: { Nonce: Number.MAX_SAFE_INTEGER },
     })
   })
+
+  it('should write the bigints of toObject() output as numbers', () => {
+    const json = normalizeTransactionJSON({
+      Block: 7n,
+      RawData: { Nonce: 3n, KAppFee: BigInt(Number.MAX_SAFE_INTEGER), KDAFee: { Amount: 9n } },
+    })
+
+    expect(json).toEqual({
+      Block: 7,
+      RawData: { Nonce: 3, KAppFee: Number.MAX_SAFE_INTEGER, KDAFee: { Amount: 9 } },
+    })
+    expect(() => JSON.stringify(json)).not.toThrow()
+  })
+
+  it.each([
+    ['above 2^53', 2n ** 53n + 1n],
+    ['negative', -1n],
+  ])('should reject a bigint %s', (_, value) => {
+    expect(() => normalizeTransactionJSON({ RawData: { KAppFee: value } })).toThrow(
+      'Invalid KAppFee value',
+    )
+  })
 })
 
 describe('transactionBytesToJSON', () => {

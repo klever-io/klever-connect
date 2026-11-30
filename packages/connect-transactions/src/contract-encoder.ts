@@ -184,14 +184,19 @@ function required(value: unknown, field: string): unknown {
   return value
 }
 
-const INT64_MAX = 2n ** 63n - 1n
+export const INT64_MAX = 2n ** 63n - 1n
 
 /**
  * A non-negative int64 as a bigint, the type the proto classes use for 64-bit
  * fields, so amounts above 2^53 stay exact. A number must be a safe integer:
  * a larger one has already been rounded.
+ *
+ * @throws {ValidationError} If the value is negative, above int64, an unsafe
+ *   number or a string that is not decimal
  */
-function int64(value: unknown, field: string): bigint | undefined {
+export function int64(value: bigint | number | string, field: string): bigint
+export function int64(value: unknown, field: string): bigint | undefined
+export function int64(value: unknown, field: string): bigint | undefined {
   if (value === undefined || value === null) return undefined
   let n: bigint
   if (typeof value === 'bigint') {

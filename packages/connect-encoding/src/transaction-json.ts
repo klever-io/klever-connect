@@ -28,6 +28,8 @@ const RAW_DATA_INT64_FIELDS = ['Nonce', 'KAppFee', 'BandwidthFee', 'KDAFee.Amoun
  * fits a safe integer. Anything else would change the signed data: `Number()`
  * reads `'abc'` as `NaN` (sent as `null`), `'0x10'` as 16, and rounds values
  * above 2^53.
+ * A bigint (from `toObject()` with the default `longs`) must be a non-negative
+ * safe integer too, and is written as a number.
  *
  * @param json - The result of `Transaction.toJSON()` from the proto classes
  * @returns The same object, normalized
@@ -271,6 +273,13 @@ function numericStringFieldsToNumbers(
         throw new Error(`Invalid ${path} value`)
       }
       target[leafKey] = n
+    } else if (target && typeof value === 'bigint') {
+      // toObject() output with the default longs holds bigints, which
+      // JSON.stringify can't write; the node reads these fields as numbers
+      if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error(`Invalid ${path} value`)
+      }
+      target[leafKey] = Number(value)
     }
   }
 }

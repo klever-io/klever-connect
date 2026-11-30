@@ -216,6 +216,21 @@ describe('Transaction', () => {
       const totalFee = tx.getTotalFee()
       expect(totalFee).toBe(0n)
     })
+
+    it('should reject a fee set by hand that getHash() would reject, not round it', () => {
+      const tx = new Transaction({
+        RawData: {
+          Nonce: 123,
+          Sender: new Uint8Array([1, 2, 3]),
+          Contract: [],
+          ChainID: new Uint8Array([1, 0, 4, 2, 0]),
+        },
+      })
+      tx.RawData!.KAppFee = 2 ** 60 + 1
+
+      expect(() => tx.getTotalFee()).toThrow(RangeError)
+      expect(() => tx.getHash()).toThrow(RangeError)
+    })
   })
 
   describe('fromHex', () => {

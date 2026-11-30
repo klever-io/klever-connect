@@ -1,20 +1,5 @@
 import * as $protobuf from "protobufjs";
 import Long = require("long");
-/** A 64-bit field value as a bigint: from a bigint, a safe integer, a decimal string or a Long. Never rounds. */
-export function $toBigInt(): void;
-
-/** Whether a value can be written to a 64-bit field. */
-export function $isInt64(): void;
-
-/** A 64-bit field value as the low/high words protobufjs's Writer encodes. */
-export function $int64Bits(): void;
-
-/** Read a varint as a bigint: at most 10 bytes, two's complement for int64. */
-export function $readInt64(): void;
-
-/** A 64-bit field value as toObject returns it: options.longs String or Number, else bigint. */
-export function $int64Out(): void;
-
 /** Namespace proto. */
 export namespace proto {
 

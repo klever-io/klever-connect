@@ -20,10 +20,11 @@ const protobuf = require('protobufjs')
 const HELPERS = `
 // 64-bit integer fields are bigint. They are read and written here rather than
 // through protobufjs's Long, so values above 2^53 stay exact whether or not
-// protobufjs finds the long package (scripts/int64-bigint.js).
+// protobufjs finds the long package (scripts/int64-bigint.js). The helpers use
+// line comments: pbts would declare a JSDoc-commented function as an export.
 const $INT64_MIN = -(BigInt(1) << BigInt(63)), $INT64_MAX = (BigInt(1) << BigInt(63)) - BigInt(1), $UINT64_MAX = (BigInt(1) << BigInt(64)) - BigInt(1);
 
-/** A 64-bit field value as a bigint: from a bigint, a safe integer, a decimal string or a Long. Never rounds. */
+// A 64-bit field value as a bigint: from a bigint, a safe integer, a decimal string or a Long. Never rounds.
 function $toBigInt(value, unsigned, field) {
     let v;
     if (typeof value === "bigint")
@@ -37,8 +38,13 @@ function $toBigInt(value, unsigned, field) {
             throw TypeError(field + ": decimal string expected");
         v = BigInt(value);
     } else if (value && $util.isInteger(value.low) && $util.isInteger(value.high)) {
+        // A Long: two 32-bit words, read with the Long's own signedness, then
+        // range-checked against the field's like any other value
+        if (value.low < -0x80000000 || value.low > 0xffffffff || value.high < -0x80000000 || value.high > 0xffffffff)
+            throw RangeError(field + ": Long words must be 32-bit integers");
         const bits = (BigInt(value.high >>> 0) << BigInt(32)) | BigInt(value.low >>> 0);
-        v = unsigned ? bits : BigInt.asIntN(64, bits);
+        const longUnsigned = typeof value.unsigned === "boolean" ? value.unsigned : unsigned;
+        v = longUnsigned ? bits : BigInt.asIntN(64, bits);
     } else
         throw TypeError(field + ": integer|bigint expected");
     if (unsigned ? v < BigInt(0) || v > $UINT64_MAX : v < $INT64_MIN || v > $INT64_MAX)
@@ -46,7 +52,7 @@ function $toBigInt(value, unsigned, field) {
     return v;
 }
 
-/** Whether a value can be written to a 64-bit field. */
+// Whether a value can be written to a 64-bit field.
 function $isInt64(value, unsigned) {
     try {
         $toBigInt(value, unsigned, "");
@@ -56,13 +62,13 @@ function $isInt64(value, unsigned) {
     }
 }
 
-/** A 64-bit field value as the low/high words protobufjs's Writer encodes. */
+// A 64-bit field value as the low/high words protobufjs's Writer encodes.
 function $int64Bits(value, unsigned, field) {
     const v = BigInt.asUintN(64, $toBigInt(value, unsigned, field));
     return { low: Number(v & BigInt(0xffffffff)) | 0, high: Number(v >> BigInt(32)) | 0 };
 }
 
-/** Read a varint as a bigint: at most 10 bytes, two's complement for int64. */
+// Read a varint as a bigint: at most 10 bytes, two's complement for int64.
 function $readInt64(reader, unsigned) {
     let v = BigInt(0);
     for (let shift = 0; ; shift += 7) {
@@ -79,7 +85,7 @@ function $readInt64(reader, unsigned) {
     return unsigned ? v : BigInt.asIntN(64, v);
 }
 
-/** A 64-bit field value as toObject returns it: options.longs String or Number, else bigint. */
+// A 64-bit field value as toObject returns it: options.longs String or Number, else bigint.
 function $int64Out(v, options, field) {
     if (options.longs === String)
         return v.toString();
@@ -103,7 +109,7 @@ function int64Fields(descriptor) {
     for (const nested of ns.nestedArray || []) {
       if (nested instanceof protobuf.Type) {
         for (const field of nested.fieldsArray) {
-          if (/^(s?fixed|s)64$/.test(field.type)) {
+          if (/^(s?fixed64|sint64)$/.test(field.type)) {
             throw new Error(`${nested.fullName}.${field.name}: ${field.type} is not handled`)
           }
           if (field.type !== 'int64' && field.type !== 'uint64') continue
@@ -161,26 +167,17 @@ function rewriteInt64(source, descriptor) {
   )
 
   // JSDoc, so pbts declares bigint: interface property and class member
-  out = replaceCounted(
-    out,
-    /@property \{number\|null\} \[(\w+)\] (\w+) \1$/gm,
-    (m, field, type) => {
-      if (!fields.get(type)?.has(field)) return m
-      return `@property {bigint|number|null} [${field}] ${type} ${field}`
-    },
-    counts,
-    'property',
-  )
+  out = out.replace(/@property \{number\|null\} \[(\w+)\] (\w+) \1$/gm, (m, field, type) => {
+    if (!fields.get(type)?.has(field)) return m
+    return `@property {bigint|number|null} [${field}] ${type} ${field}`
+  })
   counts.property = (out.match(/@property \{bigint\|number\|null\}/g) || []).length
-  out = replaceCounted(
-    out,
+  out = out.replace(
     /^(\s*\* )(\w+) (\w+)\.\n(\s*\* )@member \{number\} \3$/gm,
     (m, p1, type, field, p4) => {
       if (!fields.get(type)?.has(field)) return m
       return `${p1}${type} ${field}.\n${p4}@member {bigint} ${field}`
     },
-    counts,
-    'member',
   )
   // The replacer above returns unmatched members unchanged; count only 64-bit ones
   counts.member = (out.match(/@member \{bigint\}/g) || []).length
@@ -264,8 +261,7 @@ function rewriteInt64(source, descriptor) {
 
   // Constructor: a number given for one of the message's own 64-bit fields is
   // stored as a bigint, so the instance holds the type it declares
-  out = replaceCounted(
-    out,
+  out = out.replace(
     /^( *)function (\w+)\(properties\) \{\n(?: *this\.\w+ = .*;\n)*( *)if \(properties\)\n *for \(let keys = Object\.keys\(properties\), i = 0; i < keys\.length; \+\+i\)\n *if \(properties\[keys\[i\]\] != null && keys\[i\] !== "__proto__"\)\n *this\[keys\[i\]\] = properties\[keys\[i\]\];\n/gm,
     (m, indent, type, inner) => {
       void indent
@@ -281,10 +277,7 @@ function rewriteInt64(source, descriptor) {
         .join('')
       return m + conv
     },
-    counts,
-    'constructorSeen',
   )
-  delete counts.constructorSeen
 
   const expected = {
     helpers: 1,

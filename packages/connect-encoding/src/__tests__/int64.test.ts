@@ -181,6 +181,32 @@ describe('64-bit field inputs', () => {
     expect(Transaction.Raw.fromObject({ Nonce: { low: -1, high: -1 } }).Nonce).toBe(2n ** 64n - 1n)
   })
 
+  it('should read a Long with its own signedness and range-check it against the field', () => {
+    // An unsigned Long of 2^64 - 1 fits a uint64, and a signed Long of -1 an int64
+    expect(Transaction.Raw.fromObject({ Nonce: { low: -1, high: -1, unsigned: true } }).Nonce).toBe(
+      2n ** 64n - 1n,
+    )
+    expect(
+      Transaction.Raw.fromObject({ KAppFee: { low: -1, high: -1, unsigned: false } }).KAppFee,
+    ).toBe(-1n)
+    // Neither is reinterpreted as the other field's type
+    expect(() =>
+      Transaction.Raw.fromObject({ Nonce: { low: -1, high: -1, unsigned: false } }),
+    ).toThrow(/out of range for uint64/)
+    expect(() =>
+      Transaction.Raw.fromObject({ KAppFee: { low: -1, high: -1, unsigned: true } }),
+    ).toThrow(/out of range for int64/)
+  })
+
+  it('should reject a Long whose words are wider than 32 bits', () => {
+    expect(() => Transaction.Raw.fromObject({ KAppFee: { low: 2 ** 32, high: 0 } })).toThrow(
+      /32-bit/,
+    )
+    expect(() => Transaction.Raw.fromObject({ KAppFee: { low: 0, high: -(2 ** 31) - 1 } })).toThrow(
+      /32-bit/,
+    )
+  })
+
   it.each([
     ['an unsafe number', { KAppFee: 2 ** 53 }, /safe integer/],
     ['a fraction', { KAppFee: 1.5 }, /safe integer/],

@@ -17,7 +17,7 @@ import type {
 } from '@klever/connect-provider'
 import { isValidAddress, isValidContractAddress } from '@klever/connect-core'
 import { Transaction } from './transaction'
-import { encodeContract, withoutDefaults } from './contract-encoder'
+import { encodeContract, int64, INT64_MAX, withoutDefaults } from './contract-encoder'
 
 import { bech32Decode, base64Encode } from '@klever/connect-encoding'
 import type { AmountLike } from '@klever/connect-provider'
@@ -1298,8 +1298,8 @@ export class TransactionBuilder {
     const dataBytes = data ? data.map((d) => encoder.encode(d)) : null
 
     // TODO: compute kAppFee and bandwidthFee if not provided (KLC-1867)
-    const kAppFee = nonNegativeInt64(fees?.kAppFee ?? 0, 'fees.kAppFee')
-    const bandwidthFee = nonNegativeInt64(fees?.bandwidthFee ?? 0, 'fees.bandwidthFee')
+    const kAppFee = int64(fees?.kAppFee ?? 0, 'fees.kAppFee')
+    const bandwidthFee = int64(fees?.bandwidthFee ?? 0, 'fees.bandwidthFee')
     const version = validateVersion(options.version ?? this._version ?? 1)
     const kdaFeeProto = buildKdaFee(kdaFee, encoder)
 
@@ -1309,7 +1309,7 @@ export class TransactionBuilder {
     // here would make the signed bytes differ from the node's.
     return new Transaction({
       RawData: withoutDefaults({
-        Nonce: nonNegativeInt64(nonce, 'nonce'),
+        Nonce: int64(nonce, 'nonce'),
         Sender: senderBytes.data,
         Contract: this.contracts.map((contract) => encodeContract(contract)),
         PermissionID: permissionId,
@@ -1487,8 +1487,7 @@ export const AMOUNT_FIELDS: ReadonlySet<string> = new Set([
   'whitelistStartTime',
 ])
 
-const INT64_MAX = 9223372036854775807n
-const INT64_MIN = -9223372036854775808n
+const INT64_MIN = -INT64_MAX - 1n
 
 /**
  * Read an amount as a bigint. Strings must be plain decimal digits: `BigInt()`
@@ -1523,25 +1522,6 @@ function nonNegativeInt(value: AmountLike, field: string): number {
         : value
   if (!Number.isSafeInteger(n) || n < 0) {
     throw new ValidationError(`${field} must be a non-negative safe integer`)
-  }
-  return n
-}
-
-/**
- * A non-negative int64 as a bigint, the type the proto classes use for 64-bit
- * fields (Nonce, fees, KDAFee.Amount), so a value above 2^53 stays exact.
- */
-function nonNegativeInt64(value: AmountLike, field: string): bigint {
-  let n: bigint
-  try {
-    n = toAmount(value, field)
-  } catch {
-    throw new ValidationError(
-      `${field} must be a non-negative bigint, safe integer or decimal string`,
-    )
-  }
-  if (n < 0n || n > INT64_MAX) {
-    throw new ValidationError(`${field} must be a non-negative int64`)
   }
   return n
 }
@@ -1585,7 +1565,7 @@ function buildKdaFee(
       assetId: kdaFee.kda,
     })
   }
-  const amount = nonNegativeInt64(kdaFee.amount, 'kdaFee.amount')
+  const amount = int64(kdaFee.amount ?? 0, 'kdaFee.amount')
   if (amount === 0n) {
     throw new ValidationError('kdaFee.amount must be greater than 0 for offline building', {
       kdaFee,

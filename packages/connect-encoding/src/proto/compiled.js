@@ -6,10 +6,11 @@ const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.
 
 // 64-bit integer fields are bigint. They are read and written here rather than
 // through protobufjs's Long, so values above 2^53 stay exact whether or not
-// protobufjs finds the long package (scripts/int64-bigint.js).
+// protobufjs finds the long package (scripts/int64-bigint.js). The helpers use
+// line comments: pbts would declare a JSDoc-commented function as an export.
 const $INT64_MIN = -(BigInt(1) << BigInt(63)), $INT64_MAX = (BigInt(1) << BigInt(63)) - BigInt(1), $UINT64_MAX = (BigInt(1) << BigInt(64)) - BigInt(1);
 
-/** A 64-bit field value as a bigint: from a bigint, a safe integer, a decimal string or a Long. Never rounds. */
+// A 64-bit field value as a bigint: from a bigint, a safe integer, a decimal string or a Long. Never rounds.
 function $toBigInt(value, unsigned, field) {
     let v;
     if (typeof value === "bigint")
@@ -23,8 +24,13 @@ function $toBigInt(value, unsigned, field) {
             throw TypeError(field + ": decimal string expected");
         v = BigInt(value);
     } else if (value && $util.isInteger(value.low) && $util.isInteger(value.high)) {
+        // A Long: two 32-bit words, read with the Long's own signedness, then
+        // range-checked against the field's like any other value
+        if (value.low < -0x80000000 || value.low > 0xffffffff || value.high < -0x80000000 || value.high > 0xffffffff)
+            throw RangeError(field + ": Long words must be 32-bit integers");
         const bits = (BigInt(value.high >>> 0) << BigInt(32)) | BigInt(value.low >>> 0);
-        v = unsigned ? bits : BigInt.asIntN(64, bits);
+        const longUnsigned = typeof value.unsigned === "boolean" ? value.unsigned : unsigned;
+        v = longUnsigned ? bits : BigInt.asIntN(64, bits);
     } else
         throw TypeError(field + ": integer|bigint expected");
     if (unsigned ? v < BigInt(0) || v > $UINT64_MAX : v < $INT64_MIN || v > $INT64_MAX)
@@ -32,7 +38,7 @@ function $toBigInt(value, unsigned, field) {
     return v;
 }
 
-/** Whether a value can be written to a 64-bit field. */
+// Whether a value can be written to a 64-bit field.
 function $isInt64(value, unsigned) {
     try {
         $toBigInt(value, unsigned, "");
@@ -42,13 +48,13 @@ function $isInt64(value, unsigned) {
     }
 }
 
-/** A 64-bit field value as the low/high words protobufjs's Writer encodes. */
+// A 64-bit field value as the low/high words protobufjs's Writer encodes.
 function $int64Bits(value, unsigned, field) {
     const v = BigInt.asUintN(64, $toBigInt(value, unsigned, field));
     return { low: Number(v & BigInt(0xffffffff)) | 0, high: Number(v >> BigInt(32)) | 0 };
 }
 
-/** Read a varint as a bigint: at most 10 bytes, two's complement for int64. */
+// Read a varint as a bigint: at most 10 bytes, two's complement for int64.
 function $readInt64(reader, unsigned) {
     let v = BigInt(0);
     for (let shift = 0; ; shift += 7) {
@@ -65,7 +71,7 @@ function $readInt64(reader, unsigned) {
     return unsigned ? v : BigInt.asIntN(64, v);
 }
 
-/** A 64-bit field value as toObject returns it: options.longs String or Number, else bigint. */
+// A 64-bit field value as toObject returns it: options.longs String or Number, else bigint.
 function $int64Out(v, options, field) {
     if (options.longs === String)
         return v.toString();

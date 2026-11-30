@@ -862,6 +862,11 @@ describe('KleverProvider', () => {
       ['a 0X hex string', () => '0X' + fixtureHex],
       ['bytes', () => fixtureBytes],
       ['a proto-shaped object', () => ProtoTransaction.toObject(fixture)],
+      // base64 bytes, so no Uint8Array, and 64-bit fields as bigints
+      [
+        'toObject() output with base64 bytes and default longs',
+        () => ProtoTransaction.toObject(fixture, { bytes: String, enums: String }),
+      ],
       // protobuf.js JSON: int64s as strings and contract types as enum names
       ['a proto Transaction instance', () => fixture],
       ['a JSON string of a proto instance', () => JSON.stringify(fixture)],
