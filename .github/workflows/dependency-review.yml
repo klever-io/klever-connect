@@ -21,3 +21,7 @@ jobs:
         with:
           fail-on-severity: moderate
           comment-summary-in-pr: always
+          # minimatch DoS reached only through typedoc (dev-only), whose latest
+          # release requires minimatch ^10. Mirrors pnpm.auditConfig.ignoreGhsas
+          # in package.json; remove both with KLC-3048.
+          allow-ghsas: GHSA-g3hv-75wg-m249
