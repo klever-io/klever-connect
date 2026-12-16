@@ -645,6 +645,55 @@ describe('BrowserWallet', () => {
       expect(mockProvider.buildTransaction).toHaveBeenCalled()
     })
 
+    describe('buildTransaction txData and kdaFee', () => {
+      const transfer = { contractType: 0 as const, receiver: KLEVER_ADDRESS, amount: 1000000 }
+
+      const connectPrivateKeyWallet = async (): Promise<BrowserWallet> => {
+        global.window.kleverWeb = undefined
+        ;(mockProvider.buildTransaction as ReturnType<typeof vi.fn>).mockResolvedValue({
+          result: { RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] } },
+        })
+        const wallet = new BrowserWallet(mockProvider, { privateKey: 'a'.repeat(64) })
+        await wallet.connect()
+        return wallet
+      }
+
+      it('should send txData as is and the kdaFee to the node, as extension mode does', async () => {
+        const wallet = await connectPrivateKeyWallet()
+        // base64 of 'memo' and of the call 'add@2a', the form extension mode takes and sends
+        const txData = ['bWVtbw==', 'YWRkQDJh']
+
+        await wallet.buildTransaction([transfer], txData, { kdaFee: 'KFI' })
+
+        const request = vi.mocked(mockProvider.buildTransaction).mock.calls[0]?.[0]
+        expect(request?.data).toEqual(txData)
+        expect(request?.kdaFee).toBe('KFI')
+      })
+
+      it.each([
+        ['none is given', undefined],
+        ['the kdaFee is KLV, the default the node falls back to', { kdaFee: 'KLV' }],
+      ])('should send neither data nor kdaFee when %s', async (_, options) => {
+        const wallet = await connectPrivateKeyWallet()
+
+        await wallet.buildTransaction([transfer], undefined, options)
+
+        const request = vi.mocked(mockProvider.buildTransaction).mock.calls[0]?.[0]
+        expect(request).not.toHaveProperty('data')
+        expect(request).not.toHaveProperty('kdaFee')
+      })
+
+      it('should refuse txData that is not base64 of UTF-8 text rather than alter it', async () => {
+        const wallet = await connectPrivateKeyWallet()
+
+        // 'memo' is valid base64, but of bytes that are not UTF-8 text
+        await expect(wallet.buildTransaction([transfer], ['memo'])).rejects.toThrow(
+          'Failed to build transaction',
+        )
+        expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
+      })
+    })
+
     it('should broadcast transactions in private key mode', async () => {
       global.window.kleverWeb = undefined
       // Mock the sendRawTransactions method

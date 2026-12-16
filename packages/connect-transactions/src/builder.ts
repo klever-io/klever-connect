@@ -252,9 +252,21 @@ export class TransactionBuilder {
    *
    * @param fee - KDA fee configuration
    * @param fee.kda - Asset ID to use for fee payment (cannot be 'KLV')
-   * @param fee.amount - Fee amount in smallest units of the KDA asset
+   * @param fee.amount - Fee amount in smallest units of the KDA asset. `build()`
+   *   sends only the asset ID (the node computes the amount), so it can be left
+   *   out there; `buildProto()` requires it and throws without it.
    * @returns This builder instance for chaining
    * @throws {ValidationError} If kda is 'KLV' or amount is negative
+   *
+   * @example
+   * ```typescript
+   * // Node-assisted: the asset ID is enough
+   * const tx = await TransactionBuilder.create(provider)
+   *   .sender('klv1...')
+   *   .kdaFee({ kda: 'MYTOKEN-ABCD' })
+   *   .transfer({ receiver: 'klv1...', amount: '1000000' })
+   *   .build()
+   * ```
    *
    * @example
    * ```typescript
@@ -272,7 +284,7 @@ export class TransactionBuilder {
    *   })
    * ```
    */
-  kdaFee(fee: { kda: string; amount: AmountLike }): this {
+  kdaFee(fee: { kda: string; amount?: AmountLike }): this {
     if (!fee.kda) {
       throw new ValidationError('KDA fee asset ID is required')
     }
@@ -283,7 +295,7 @@ export class TransactionBuilder {
       })
     }
 
-    const amount = toAmount(fee.amount, 'kdaFee.amount')
+    const amount = toAmount(fee.amount ?? 0, 'kdaFee.amount')
     if (amount < 0n) {
       throw new ValidationError('KDA fee amount must be non-negative', { amount })
     }
