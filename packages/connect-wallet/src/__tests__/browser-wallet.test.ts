@@ -695,14 +695,14 @@ describe('BrowserWallet', () => {
       })
 
       it.each([
-        ['base64 of bytes that are not UTF-8 text', 'memo'],
+        ['base64 of bytes that are not UTF-8 text', ['memo'], 0],
         // A lenient decoder reads 'memo' from it; the node's Go decoder refuses it too
-        ['base64 without its padding', 'bWVtbw'],
-      ])('should refuse a txData entry that is %s rather than alter it', async (_, entry) => {
+        ['base64 without its padding', ['bWVtbw==', 'bWVtbw'], 1],
+      ])('should refuse a txData entry that is %s rather than alter it', async (_, txData, i) => {
         const wallet = await connectPrivateKeyWallet()
 
-        await expect(wallet.buildTransaction([transfer], ['bWVtbw==', entry])).rejects.toThrow(
-          'Failed to build transaction: txData[1] must be base64 of UTF-8 text',
+        await expect(wallet.buildTransaction([transfer], txData)).rejects.toThrow(
+          `Failed to build transaction: txData[${i}] must be base64 of UTF-8 text`,
         )
         expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
       })
