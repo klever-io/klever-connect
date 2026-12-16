@@ -10,6 +10,6 @@ The receipt parsers accept the transaction that `provider.waitForTransaction()` 
 
 **Reading a `TransactionReceipt` gives wider types**, for example `raw` on the parsed result, `receipt` on `ContractReceiptError`, or a value you typed as `TransactionReceipt` yourself:
 
-- `hash` is a `string` instead of the branded `TransactionHash`. Assigning it to a `TransactionHash` needs `createTransactionHash()`.
+- `hash` is a `string` instead of the branded `TransactionHash`. Assigning it to a `TransactionHash` needs a cast, or `createTransactionHash()`, which also throws unless the hash is 64 hex characters.
 - `contract[].parameter` is an `object` instead of `Record<string, unknown>`, so it accepts the provider's `ISCData`. Reading a key needs a cast: `(parameter as Record<string, unknown> | undefined)?.['owner']`.
 - `receipts[].type` is optional, so it reads as `number | undefined`.

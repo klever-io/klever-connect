@@ -38,4 +38,16 @@ describe('receipt parsers accept what the provider returns', () => {
     expectTypeOf(parseCallReceipt).toBeCallableWith(handBuilt)
     expectTypeOf(ContractFactory.getDeployedAddress).toBeCallableWith(handBuilt)
   })
+
+  test('an object literal with extra keys in receipts and parameter, passed directly', () => {
+    // A direct call checks the literal for excess properties, which a variable does not
+    expectTypeOf(
+      parseDeployReceipt({
+        hash: 'mock-deploy-hash',
+        status: 'success',
+        contract: [{ parameter: { owner: 'klv1owner' } }],
+        receipts: [{ type: 21, typeString: 'SmartContract', address: 'klv1contract', vmType: 0 }],
+      }).contractAddress,
+    ).toBeString()
+  })
 })
