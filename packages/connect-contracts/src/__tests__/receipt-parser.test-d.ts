@@ -1,4 +1,5 @@
 import { describe, expectTypeOf, test } from 'vitest'
+import { createTransactionHash } from '@klever/connect-core'
 import type { ITransactionResponse, KleverProvider } from '@klever/connect-provider'
 import { ContractFactory } from '../contract-factory'
 import { parseCallReceipt, parseDeployReceipt } from '../receipt-parser'
@@ -21,5 +22,20 @@ describe('receipt parsers accept what the provider returns', () => {
     expectTypeOf(ContractFactory.getDeployedAddress(receipt)).toBeString()
     expectTypeOf(parseDeployReceipt(receipt).contractAddress).toBeString()
     expectTypeOf(parseCallReceipt(receipt).returnData).toEqualTypeOf<string[] | undefined>()
+  })
+
+  test('a receipt built by hand, in the shape accepted before, still compiles', () => {
+    const handBuilt = {
+      hash: createTransactionHash('a'.repeat(64)),
+      status: 'success',
+      contract: [{ type: 63, parameter: { address: 'klv1contract', owner: 'klv1owner' } }],
+      receipts: [{ type: 21, typeString: 'SmartContract', address: 'klv1contract', vmType: 0 }],
+      data: ['bet@00@32'],
+      logs: undefined,
+    }
+
+    expectTypeOf(parseDeployReceipt).toBeCallableWith(handBuilt)
+    expectTypeOf(parseCallReceipt).toBeCallableWith(handBuilt)
+    expectTypeOf(ContractFactory.getDeployedAddress).toBeCallableWith(handBuilt)
   })
 })
