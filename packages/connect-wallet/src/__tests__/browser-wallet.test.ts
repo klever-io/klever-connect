@@ -683,12 +683,26 @@ describe('BrowserWallet', () => {
         expect(request).not.toHaveProperty('kdaFee')
       })
 
-      it('should refuse txData that is not base64 of UTF-8 text rather than alter it', async () => {
+      it('should keep a leading byte order mark, as extension mode sends it', async () => {
+        const wallet = await connectPrivateKeyWallet()
+        // base64 of EF BB BF 'memo': a decoder that drops the BOM would send other bytes
+        const txData = ['77u/bWVtbw==']
+
+        await wallet.buildTransaction([transfer], txData)
+
+        const request = vi.mocked(mockProvider.buildTransaction).mock.calls[0]?.[0]
+        expect(request?.data).toEqual(txData)
+      })
+
+      it.each([
+        ['base64 of bytes that are not UTF-8 text', 'memo'],
+        // A lenient decoder reads 'memo' from it; the node's Go decoder refuses it too
+        ['base64 without its padding', 'bWVtbw'],
+      ])('should refuse a txData entry that is %s rather than alter it', async (_, entry) => {
         const wallet = await connectPrivateKeyWallet()
 
-        // 'memo' is valid base64, but of bytes that are not UTF-8 text
-        await expect(wallet.buildTransaction([transfer], ['memo'])).rejects.toThrow(
-          'Failed to build transaction',
+        await expect(wallet.buildTransaction([transfer], ['bWVtbw==', entry])).rejects.toThrow(
+          'Failed to build transaction: txData[1] must be base64 of UTF-8 text',
         )
         expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
       })

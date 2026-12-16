@@ -663,7 +663,15 @@ export class BrowserWallet extends BaseWallet {
         // not UTF-8 text is refused rather than altered
         if (txData) {
           const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-          builder.data(txData.map((d) => utf8.decode(base64Decode(d))))
+          builder.data(
+            txData.map((d, i) => {
+              try {
+                return utf8.decode(base64Decode(d))
+              } catch {
+                throw new WalletError(`txData[${i}] must be base64 of UTF-8 text`)
+              }
+            }),
+          )
         }
         // The node reads a 'KLV' kdaFee as paying in KLV, which the builder refuses
         if (options?.kdaFee && options.kdaFee !== 'KLV') builder.kdaFee({ kda: options.kdaFee })
