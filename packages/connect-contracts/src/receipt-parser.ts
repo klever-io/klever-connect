@@ -4,31 +4,22 @@
  * Parsers for extracting data from smart contract transaction receipts.
  */
 
-import type { TransactionHash } from '@klever/connect-core'
-
 /**
- * Transaction receipt interface
- * Compatible with ITransactionResponse from @klever/connect-provider
+ * Transaction receipt read by the receipt parsers.
  *
- * This is a subset of the full ITransactionResponse interface,
- * containing only the fields needed for contract receipt parsing.
- *
- * Note: We define this interface locally instead of importing from
- * @klever/connect-provider to avoid circular dependencies and keep
- * the contracts package independent. This interface is structurally
- * compatible with ITransactionResponse, so values from the provider
- * package can be passed directly to these parser functions.
+ * Structural, and wider than `ITransactionResponse` from `@klever/connect-provider`,
+ * so the result of `provider.waitForTransaction()` or `tx.wait()` can be passed as is.
  */
 export interface TransactionReceipt {
-  hash: TransactionHash
+  hash: string
   status: string
   contract?: Array<{
     type?: number
     typeString?: string
-    parameter?: Record<string, unknown>
+    parameter?: object
   }>
   receipts?: Array<{
-    type: number
+    type?: number
     typeString?: string
     [key: string]: unknown
   }>
@@ -99,6 +90,7 @@ export class ContractReceiptError extends Error {
  *
  * // Wait for deployment
  * const receipt = await provider.waitForTransaction(contract.deployTransaction.hash)
+ * if (!receipt) throw new Error('Deployment was not confirmed in time')
  *
  * // Parse to get deployed address
  * const { contractAddress, owner, vmType } = parseDeployReceipt(receipt)
@@ -113,6 +105,7 @@ export class ContractReceiptError extends Error {
  * const deployedToken = await factory.deploy('MyToken', 'MTK', 1000000n)
  *
  * const receipt = await provider.waitForTransaction(deployedToken.deployTransaction.hash)
+ * if (!receipt) throw new Error('Deployment was not confirmed in time')
  * const { contractAddress } = parseDeployReceipt(receipt)
  *
  * // Create a new contract instance with the real address
@@ -164,8 +157,8 @@ export function parseDeployReceipt(receipt: TransactionReceipt): DeployReceiptDa
   }
 
   // Extract owner from receipt or contract data
-  const owner =
-    (scReceipt['owner'] as string) || (receipt.contract?.[0]?.parameter?.['owner'] as string) || ''
+  const parameter = receipt.contract?.[0]?.parameter as Record<string, unknown> | undefined
+  const owner = (scReceipt['owner'] as string) || (parameter?.['owner'] as string) || ''
 
   // Extract VM type (default to 0 for WASM)
   const vmType =
@@ -199,6 +192,7 @@ export function parseDeployReceipt(receipt: TransactionReceipt): DeployReceiptDa
  * const tx = await contract.getValue()
  *
  * const receipt = await provider.waitForTransaction(tx.hash)
+ * if (!receipt) throw new Error('Transaction was not confirmed in time')
  * const callData = parseCallReceipt(receipt)
  *
  * console.log('Contract address:', callData.contractAddress)
@@ -210,6 +204,7 @@ export function parseDeployReceipt(receipt: TransactionReceipt): DeployReceiptDa
  * ```typescript
  * const tx = await contract.calculateSum(10, 20)
  * const receipt = await provider.waitForTransaction(tx.hash)
+ * if (!receipt) throw new Error('Transaction was not confirmed in time')
  *
  * const callData = parseCallReceipt(receipt)
  *
@@ -235,10 +230,9 @@ export function parseDeployReceipt(receipt: TransactionReceipt): DeployReceiptDa
  */
 export function parseCallReceipt(receipt: TransactionReceipt): CallReceiptData {
   // Extract contract address from contract data
+  const parameter = receipt.contract?.[0]?.parameter as Record<string, unknown> | undefined
   const contractAddress =
-    (receipt.contract?.[0]?.parameter?.['address'] as string) ||
-    (receipt.contract?.[0]?.parameter?.['scAddress'] as string) ||
-    ''
+    (parameter?.['address'] as string) || (parameter?.['scAddress'] as string) || ''
 
   // Extract function name from data field (format: functionName@arg1@arg2)
   let functionName: string | undefined
@@ -286,13 +280,15 @@ export function parseCallReceipt(receipt: TransactionReceipt): CallReceiptData {
  * // Parse deployment receipt
  * const factory = new ContractFactory(abi, bytecode, signer)
  * const contract = await factory.deploy()
- * const receipt = await provider.getTransaction(contract.deployTransaction.hash)
+ * const receipt = await provider.waitForTransaction(contract.deployTransaction.hash)
+ * if (!receipt) throw new Error('Deployment was not confirmed in time')
  * const { contractAddress } = parseReceipt.deploy(receipt)
  * console.log(`Contract deployed at: ${contractAddress}`)
  *
  * // Parse call receipt
  * const tx = await contract.myFunction(arg1, arg2)
- * const callReceipt = await provider.getTransaction(tx.hash)
+ * const callReceipt = await provider.waitForTransaction(tx.hash)
+ * if (!callReceipt) throw new Error('Transaction was not confirmed in time')
  * const { returnData } = parseReceipt.call(callReceipt)
  * console.log('Return data:', returnData)
  * ```
