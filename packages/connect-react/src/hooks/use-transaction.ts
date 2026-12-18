@@ -90,10 +90,11 @@ export interface UseTransactionReturn {
  *
  * @example Custom transaction with contract data
  * ```tsx
- * import { useTransaction } from '@klever/connect-react'
+ * import { useKlever, useTransaction } from '@klever/connect-react'
  * import { TXType } from '@klever/connect-core'
  *
  * function CustomTransaction() {
+ *   const { provider } = useKlever()
  *   const { sendTransaction, isLoading } = useTransaction()
  *
  *   const handleCustomTx = async () => {
@@ -104,9 +105,9 @@ export interface UseTransactionReturn {
  *       kda: 'KDA-TOKEN-ID'
  *     })
  *
- *     // Wait for confirmation
- *     const receipt = await result.wait()
- *     console.log('Confirmed in block:', receipt.blockNumber)
+ *     // Wait for confirmation; null when it times out
+ *     const confirmed = await provider.waitForTransaction(result.hash)
+ *     console.log('Confirmed in block:', confirmed?.blockNum)
  *   }
  *
  *   return (
@@ -159,7 +160,7 @@ export interface UseTransactionReturn {
  *    signs in extension mode)
  * 4. A wallet without sendTransaction() is built for here with TransactionBuilder
  * 5. Transaction is broadcast to the network
- * 6. Receipt is returned with hash and wait() method
+ * 6. The result is returned with the hash; wait with `provider.waitForTransaction(hash)`
  *
  * **State Management:**
  * - `isLoading`: Set to true during transaction, false after completion/error
@@ -275,7 +276,7 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
         contractType: TXType.Transfer,
         receiver: to,
         amount: amount,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -289,7 +290,7 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
         receiver: to,
         amount: amount,
         kda: kdaId,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -406,7 +407,7 @@ export function useTransfer(options?: TransactionCallbacks): UseTransferReturn {
       return sendTransaction({
         contractType: TXType.Transfer,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -441,28 +442,24 @@ export interface UseFreezeReturn {
  *
  * @example Freeze KLV tokens
  * ```tsx
- * import { useFreeze } from '@klever/connect-react'
+ * import { useKlever, useFreeze } from '@klever/connect-react'
  * import { parseKLV } from '@klever/connect-core'
+ * import { parseReceipt } from '@klever/connect-provider'
  *
  * function StakeButton() {
- *   const { freeze, isLoading, data } = useFreeze({
- *     onSuccess: async (receipt) => {
- *       console.log('Freeze successful!', receipt.hash)
- *       // Wait for transaction to get bucket ID
- *       const result = await receipt.wait?.()
- *       const bucketId = result?.receipts?.[0]?.bucketId
- *       console.log('Bucket created:', bucketId)
- *     }
- *   })
+ *   const { provider } = useKlever()
+ *   const { freeze, isLoading } = useFreeze()
  *
  *   const handleStake = async () => {
  *     const result = await freeze({
  *       amount: parseKLV('100'),
  *       kda: 'KLV'
  *     })
- *     // Can also get bucket ID from result
- *     const receipt = await result.wait()
- *     const bucketId = receipt.receipts?.[0]?.bucketId
+ *     // The bucket ID is in the confirmed transaction; null when it times out
+ *     const receipt = await provider.waitForTransaction(result.hash)
+ *     if (!receipt) throw new Error('Transaction was not confirmed in time')
+ *     const { bucketId } = parseReceipt.freeze(receipt)
+ *     console.log('Bucket created:', bucketId)
  *   }
  *
  *   return (
@@ -515,7 +512,7 @@ export function useFreeze(options?: TransactionCallbacks): UseFreezeReturn {
       return sendTransaction({
         contractType: TXType.Freeze,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -617,7 +614,7 @@ export function useUnfreeze(options?: TransactionCallbacks): UseUnfreezeReturn {
       return sendTransaction({
         contractType: TXType.Unfreeze,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -729,7 +726,7 @@ export function useClaim(options?: TransactionCallbacks): UseClaimReturn {
       return sendTransaction({
         contractType: TXType.Claim,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )

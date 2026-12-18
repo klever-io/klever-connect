@@ -6,13 +6,14 @@
  *
  * @example
  * ```typescript
- * import { KleverProvider, Wallet, TransactionBuilder, parseKLV } from '@klever/connect'
+ * import { KleverProvider, Wallet, parseKLV } from '@klever/connect'
  *
  * const provider = new KleverProvider('mainnet')
- * const wallet = new Wallet(privateKey, provider)
- * const tx = await wallet.sendTransaction({
- *   to: 'klv1...',
- *   value: parseKLV('100')
+ * const wallet = new Wallet(provider, privateKey)
+ * await wallet.connect()
+ * const { hash } = await wallet.transfer({
+ *   receiver: 'klv1...',
+ *   amount: parseKLV('100')
  * })
  * ```
  */

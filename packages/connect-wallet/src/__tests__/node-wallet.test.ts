@@ -323,8 +323,9 @@ describe('NodeWallet', () => {
       const wallet = new NodeWallet(mockProvider, privateKeyHex)
       await wallet.connect()
 
+      // One prefix: the build error is not wrapped again
       await expect(wallet.sendTransaction(invoke)).rejects.toThrow(
-        'A smart contract invoke needs its call data in txData',
+        /^Failed to build transaction: A smart contract invoke needs its call data in txData$/,
       )
       expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
     })

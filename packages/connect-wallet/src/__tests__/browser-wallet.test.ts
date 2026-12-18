@@ -538,6 +538,22 @@ describe('BrowserWallet', () => {
       expect(buildRequest()?.contracts[0]).not.toHaveProperty('data')
     })
 
+    it.each(['extension', 'privateKey'] as const)(
+      'should ignore an empty data field in %s mode',
+      async (mode) => {
+        const wallet = await connect(mode)
+
+        await wallet.sendTransaction({
+          contractType: 0,
+          receiver: KLEVER_ADDRESS,
+          amount: 1,
+          data: '',
+        } as never)
+
+        expect(buildRequest()).not.toHaveProperty('data')
+      },
+    )
+
     it('should refuse call data both on the contract and in txData', async () => {
       const wallet = await connect('extension')
 
@@ -980,7 +996,7 @@ describe('BrowserWallet', () => {
           receiver: KLEVER_ADDRESS,
           amount: 1000,
         }),
-      ).rejects.toThrow('Broadcast failed')
+      ).rejects.toThrow(/^Failed to send transaction: Broadcast failed$/)
     })
   })
 

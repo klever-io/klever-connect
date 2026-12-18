@@ -567,7 +567,8 @@ export class BrowserWallet extends BaseWallet {
    * extension would not sign.
    *
    * The page can't see which of the two networks the signing account is on: the
-   * extension checks that itself when it signs.
+   * extension checks that itself when it signs. This reads the chain ID the provider is
+   * configured with, not the one in the transaction the node returns.
    *
    * @throws {WalletError} In extension mode, if the provider's chain ID is not 108 or 109
    */

@@ -16,7 +16,8 @@ Every wallet builds a transaction the same way: `TransactionBuilder` through the
 - `kdaFee: 'KLV'` pays the fees in KLV in any case (`'klv'` too), where `'klv'` used to reach the node as an unknown asset ID. `TransactionBuilder.kdaFee()` refuses KLV in any case.
 - In extension mode, transactions are built and broadcast through the provider, and the extension signs them. A provider on a chain other than mainnet (108) or testnet (109) is refused before building, since the extension signs only those. The provider must be on the signing account's network; the extension refuses to sign for the other one.
 - `TransactionBuilder` refuses a smart contract next to other contracts in one transaction, as the node does.
-- `function`/`args` on a smart contract, and `data` on other contracts, still work in `sendTransaction()`, in every wallet, and warn once: pass `txData` instead. Passing both throws.
+- `function`/`args` on a smart contract, and `data` on other contracts, still work in `sendTransaction()`, in every wallet, and warn once: pass `txData` instead. Passing both throws. `data` is read as base64: plain text throws, unless it is also valid base64 (`memo` is), and then the bytes it decodes to are sent. An empty `data` is ignored.
+- `sendTransaction()` and `transfer()` throw a build or signing error as it is ("Failed to build transaction: …"). "Failed to send transaction: …" is now only for what fails after that, such as the broadcast.
 - `BrowserWallet.buildTransfer()` is deprecated: use `buildTransaction()` and `signTransaction()`.
 - `TransactionBuilder.data()` takes `Uint8Array` entries as well as strings.
 - `useTransaction().sendTransaction(contract, txData?, options?)` passes both on to the wallet.

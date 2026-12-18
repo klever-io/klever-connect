@@ -22,7 +22,10 @@ let warnedLegacyCallData = false
  * `function` and `args` on a smart contract, sent as one entry
  * `function@args`, or `data` (base64 entries) on any other contract. Returns
  * the contract without those fields and the data as `txData`, or undefined
- * when the contract carries none.
+ * when the contract carries none. An empty `data` counts as none.
+ *
+ * `data` is always read as base64: most plain text is refused, but text that is
+ * also valid base64, such as `memo`, is sent as the bytes it decodes to.
  *
  * @deprecated Pass `txData` to `sendTransaction()`. Removed in the next major.
  */
@@ -47,7 +50,7 @@ function legacyCallData(
     rest = others
   } else {
     const { data, ...others } = fields
-    if (data === undefined) return undefined
+    if (!data) return undefined
     txData = (Array.isArray(data) ? data : [data]) as string[]
     rest = others
   }
@@ -344,6 +347,8 @@ export abstract class BaseWallet implements Wallet {
    * @param contract - Contract request with its contractType
    * @param txData - Transaction data, as `buildTransaction()` takes it
    * @param options - Nonce, KDA fee asset ID and permission ID
+   * @throws {WalletError} What the build or the signing threw, as it is; any other
+   *   error, such as a failed broadcast, as "Failed to send transaction: …"
    */
   async sendTransaction(
     contract: ContractRequestData,
@@ -372,6 +377,8 @@ export abstract class BaseWallet implements Wallet {
         status: 'pending',
       }
     } catch (error) {
+      // Already says which step failed
+      if (error instanceof WalletError) throw error
       throw new WalletError(
         `Failed to send transaction: ${error instanceof Error ? error.message : 'Unknown error'}`,
       )
