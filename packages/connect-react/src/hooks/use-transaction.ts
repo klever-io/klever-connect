@@ -13,6 +13,7 @@ import type {
   ClaimRequest,
 } from '@klever/connect-provider'
 import { TransactionBuilder } from '@klever/connect-transactions'
+import type { WalletTransactionOptions } from '@klever/connect-wallet'
 import { useState, useCallback } from 'react'
 
 import { useKlever } from '../context'
@@ -31,8 +32,12 @@ export interface TransactionCallbacks {
  * Return type for useTransaction hook
  */
 export interface UseTransactionReturn {
-  /** Send any transaction type using ContractRequestData */
-  sendTransaction: (contract: ContractRequestData) => Promise<TransactionSubmitResult>
+  /** Send any transaction type using ContractRequestData, with optional base64 txData and options */
+  sendTransaction: (
+    contract: ContractRequestData,
+    txData?: string[],
+    options?: WalletTransactionOptions,
+  ) => Promise<TransactionSubmitResult>
   /** Convenience method to send KLV tokens */
   sendKLV: (to: string, amount: AmountLike) => Promise<TransactionSubmitResult>
   /** Convenience method to send KDA tokens */
@@ -150,8 +155,9 @@ export interface UseTransactionReturn {
  * **Transaction Flow:**
  * 1. User calls `sendTransaction`, `sendKLV`, or `sendKDA`
  * 2. Hook checks for connected wallet
- * 3. If BrowserWallet: Extension handles transaction building and signing
- * 4. If local wallet: Uses TransactionBuilder to build and sign locally
+ * 3. The wallet builds the transaction through the provider and signs it (the extension
+ *    signs in extension mode)
+ * 4. A wallet without sendTransaction() is built for here with TransactionBuilder
  * 5. Transaction is broadcast to the network
  * 6. Receipt is returned with hash and wait() method
  *
@@ -185,7 +191,11 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
   const [data, setData] = useState<TransactionReceipt | null>(null)
 
   const sendTransaction = useCallback(
-    async (contract: ContractRequestData): Promise<TransactionSubmitResult> => {
+    async (
+      contract: ContractRequestData,
+      txData?: string[],
+      txOptions?: WalletTransactionOptions,
+    ): Promise<TransactionSubmitResult> => {
       if (!wallet) {
         const err = new Error('Wallet not connected')
         setError(err)
@@ -199,11 +209,15 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
       try {
         let result: TransactionSubmitResult
 
-        // Check if wallet supports sendTransaction (BrowserWallet with extension)
+        // Every SDK wallet has sendTransaction(); the fallback is for other Wallet implementations
         if (wallet.sendTransaction) {
-          // Use extension to build and send transaction - it handles field mapping internally
-          result = await wallet.sendTransaction(contract)
+          result = await wallet.sendTransaction(contract, txData, txOptions)
         } else {
+          if (txData || txOptions) {
+            throw new Error(
+              'This wallet has no sendTransaction(), so txData and options cannot be sent',
+            )
+          }
           // Fallback to local transaction building using TransactionBuilder
           const builder = new TransactionBuilder(provider)
 

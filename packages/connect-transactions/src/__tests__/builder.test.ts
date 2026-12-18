@@ -95,10 +95,22 @@ describe('TransactionBuilder', () => {
       expect(result).toBe(builder) // Should be chainable
     })
 
-    it('should throw error for KLV as KDA fee', () => {
+    it.each(['KLV', 'klv', 'Klv'])('should throw error for %s as KDA fee', (kda) => {
       const builder = new TransactionBuilder()
 
-      expect(() => builder.kdaFee({ kda: 'KLV', amount: 1000n })).toThrow('KDA fee cannot be KLV')
+      // The node takes only 'KLV' as paying in KLV, and refuses 'klv' as an unknown asset
+      expect(() => builder.kdaFee({ kda, amount: 1000n })).toThrow('KDA fee cannot be KLV')
+    })
+
+    it('should throw error for klv as KDA fee in buildProto() options', () => {
+      const builder = new TransactionBuilder()
+        .sender(validAddress)
+        .nonce(1)
+        .transfer({ receiver: validAddress, amount: 1n })
+
+      expect(() =>
+        builder.buildProto({ chainId: '108', kdaFee: { kda: 'klv', amount: 1n } }),
+      ).toThrow('KDA fee cannot be KLV')
     })
 
     it('should throw error for negative amount', () => {
@@ -403,6 +415,32 @@ describe('TransactionBuilder', () => {
   })
 
   describe('smartContract', () => {
+    describe('next to other contracts', () => {
+      const withTransfer = (scFirst: boolean) => {
+        const builder = new TransactionBuilder().sender(validAddress).nonce(1)
+        const transfer = () => builder.transfer({ receiver: validAddress, amount: 1n })
+        const call = () => builder.smartContract({ scType: 0, address: validSmartContractAddress })
+        if (scFirst) {
+          call()
+          transfer()
+        } else {
+          transfer()
+          call()
+        }
+        return builder.data(['add@2a'])
+      }
+
+      it.each([
+        ['first', true],
+        ['last', false],
+      ])('should be refused by every build method, with the smart contract %s', (_, scFirst) => {
+        const message = 'A smart contract must be the only contract in its transaction'
+
+        expect(() => withTransfer(scFirst).buildRequest()).toThrow(message)
+        expect(() => withTransfer(scFirst).buildProto({ chainId: '108' })).toThrow(message)
+      })
+    })
+
     it('should add smart contract with valid parameters', () => {
       const builder = new TransactionBuilder()
       builder.smartContract({
@@ -562,6 +600,25 @@ describe('TransactionBuilder', () => {
       expect(request.data?.map((d) => Buffer.from(d, 'base64').toString('utf8'))).toEqual([
         'memo',
         'olá',
+      ])
+    })
+
+    it('should send byte entries as they are, in buildRequest() and buildProto() alike', () => {
+      // Not UTF-8 text, so no string could carry these bytes
+      const bytes = new Uint8Array([0x99, 0xe8, 0x9e, 0x00, 0xff])
+      const builder = new TransactionBuilder()
+        .sender(validAddress)
+        .nonce(1)
+        .transfer({ receiver: validAddress, amount: 1n })
+        .data([bytes, 'memo'])
+
+      expect(builder.buildRequest().data).toEqual([
+        Buffer.from(bytes).toString('base64'),
+        Buffer.from('memo').toString('base64'),
+      ])
+      expect(builder.buildProto({ chainId: '108' }).RawData?.Data).toEqual([
+        bytes,
+        new TextEncoder().encode('memo'),
       ])
     })
 

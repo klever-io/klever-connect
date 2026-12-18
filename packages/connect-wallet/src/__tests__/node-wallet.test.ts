@@ -297,6 +297,39 @@ describe('NodeWallet', () => {
     })
   })
 
+  describe('sendTransaction', () => {
+    const invoke = {
+      contractType: 63 as const,
+      scType: 0 as const,
+      address: 'klv1qqqqqqqqqqqqqpgqga892hrrdfchslux3k2fhg4fkzmma3wv60dq77ccga' as never,
+    }
+
+    it('should send a smart contract call with its txData', async () => {
+      vi.mocked(mockProvider.buildTransaction).mockResolvedValue({
+        result: { RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] } },
+        txHash: '',
+      })
+      const wallet = new NodeWallet(mockProvider, privateKeyHex)
+      await wallet.connect()
+
+      // base64 of 'add@2a'
+      const result = await wallet.sendTransaction(invoke, ['YWRkQDJh'])
+
+      expect(result.hash).toBe('tx-hash-123')
+      expect(vi.mocked(mockProvider.buildTransaction).mock.calls[0]?.[0].data).toEqual(['YWRkQDJh'])
+    })
+
+    it('should refuse an invoke without call data before building', async () => {
+      const wallet = new NodeWallet(mockProvider, privateKeyHex)
+      await wallet.connect()
+
+      await expect(wallet.sendTransaction(invoke)).rejects.toThrow(
+        'A smart contract invoke needs its call data in txData',
+      )
+      expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
+    })
+  })
+
   describe('getBalance', () => {
     it('should get wallet balance', async () => {
       const wallet = new NodeWallet(mockProvider, privateKeyHex)

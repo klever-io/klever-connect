@@ -55,8 +55,8 @@ export interface BuildCallOptions {
   kdaFee?: { kda: string; amount: AmountLike }
   /** Permission ID for the transaction */
   permissionId?: number
-  /** Transaction data (for smart contract calls) */
-  data?: string[]
+  /** Transaction data (for smart contract calls): text, sent as its UTF-8 bytes, or bytes */
+  data?: (string | Uint8Array)[]
   /**
    * Transaction version for offline building. Defaults to 1, the minimum
    * transaction version the node sets on transactions it builds.
@@ -108,7 +108,7 @@ export class TransactionBuilder {
   private _nonce?: number
   private _kdaFee?: { kda: string; amount: AmountLike }
   private _permissionId?: number
-  private _data?: string[]
+  private _data?: (string | Uint8Array)[]
   private _fees?: {
     kAppFee?: AmountLike | null | undefined
     bandwidthFee?: AmountLike | null | undefined
@@ -289,7 +289,7 @@ export class TransactionBuilder {
       throw new ValidationError('KDA fee asset ID is required')
     }
     // can`t use KLV as kdaFee (its default if not set)
-    if (fee.kda === 'KLV') {
+    if (isKlv(fee.kda)) {
       throw new ValidationError('KDA fee cannot be KLV - use KAppFee and BandwidthFee instead', {
         assetId: fee.kda,
       })
@@ -337,10 +337,11 @@ export class TransactionBuilder {
    * - Function arguments (remaining elements)
    *
    * **Important:**
-   * - Data is automatically base64 encoded when building with buildRequest() or build()
-   * - For offline building with buildProto(), provide UTF-8 strings
+   * - A string is sent as its UTF-8 bytes, a `Uint8Array` as it is, by every build method
+   *   (`buildRequest()` and `build()` base64-encode them for the node)
+   * - Use bytes for data that is not text
    *
-   * @param data - Array of strings containing function name and arguments
+   * @param data - Entries of text or bytes, such as `['transfer@<hexArg>']`
    * @returns This builder instance for chaining
    *
    * @example
@@ -360,7 +361,7 @@ export class TransactionBuilder {
    *   .buildProto({ nonce: 1, chainId: '108', fees: { kAppFee: 1000000, bandwidthFee: 2000000 } })
    * ```
    */
-  data(data: string[]): this {
+  data(data: (string | Uint8Array)[]): this {
     this._data = data
     return this
   }
@@ -1150,9 +1151,7 @@ export class TransactionBuilder {
    * ```
    */
   buildRequest(): BuildTransactionRequest {
-    if (this.contracts.length === 0) {
-      throw new ValidationError('At least one contract is required')
-    }
+    checkContracts(this.contracts)
 
     const request: BuildTransactionRequest = {
       contracts: this.convertBigIntToNumber(this.contracts) as ContractRequestData[],
@@ -1169,8 +1168,7 @@ export class TransactionBuilder {
     // The node reads data as [][]byte, which Go base64-decodes for every
     // transaction type, so it is always sent base64-encoded
     if (this._data !== undefined) {
-      const encoder = new TextEncoder()
-      request.data = this._data.map((d) => base64Encode(encoder.encode(d)))
+      request.data = this._data.map((d) => base64Encode(dataBytes(d)))
     }
 
     return request
@@ -1260,9 +1258,7 @@ export class TransactionBuilder {
    * ```
    */
   buildProto(options: BuildCallOptions = {}): Transaction {
-    if (this.contracts.length === 0) {
-      throw new ValidationError('At least one contract is required')
-    }
+    checkContracts(this.contracts)
 
     // Convert string to Uint8Array (UTF-8 encoded)
     const encoder = new TextEncoder()
@@ -1306,8 +1302,7 @@ export class TransactionBuilder {
       throw new ValidationError('Nonce is required. Set via .nonce() or options.nonce')
     }
 
-    // Each string is sent as its UTF-8 bytes
-    const dataBytes = data ? data.map((d) => encoder.encode(d)) : null
+    const dataEntries = data ? data.map(dataBytes) : null
 
     // TODO: compute kAppFee and bandwidthFee if not provided (KLC-1867)
     const kAppFee = int64(fees?.kAppFee ?? 0, 'fees.kAppFee')
@@ -1325,7 +1320,7 @@ export class TransactionBuilder {
         Sender: senderBytes.data,
         Contract: this.contracts.map((contract) => encodeContract(contract)),
         PermissionID: permissionId,
-        Data: dataBytes,
+        Data: dataEntries,
         KAppFee: kAppFee,
         BandwidthFee: bandwidthFee,
         Version: version,
@@ -1502,6 +1497,35 @@ export const AMOUNT_FIELDS: ReadonlySet<string> = new Set([
 const INT64_MIN = -INT64_MAX - 1n
 
 /**
+ * A transaction needs a contract, and a smart contract must be its only one:
+ * the node refuses a smart contract next to other contracts
+ * (klever-go `core/process/economics/economicsData.go`, ErrSmartContractFailMaxContracts).
+ */
+function checkContracts(contracts: ContractRequestData[]): void {
+  if (contracts.length === 0) {
+    throw new ValidationError('At least one contract is required')
+  }
+  if (contracts.length > 1 && contracts.some((c) => c.contractType === 63)) {
+    throw new ValidationError(
+      'A smart contract must be the only contract in its transaction; the node refuses it next to others',
+    )
+  }
+}
+
+/**
+ * Whether an asset ID names KLV in any case. The node takes only 'KLV' itself as
+ * paying in KLV, and looks any other spelling up as an asset, which it refuses.
+ */
+function isKlv(assetId: string): boolean {
+  return assetId.toUpperCase() === 'KLV'
+}
+
+/** A data entry's bytes: a string's UTF-8 bytes, or the bytes as given. */
+function dataBytes(entry: string | Uint8Array): Uint8Array {
+  return typeof entry === 'string' ? new TextEncoder().encode(entry) : entry
+}
+
+/**
  * Read an amount as a bigint. Strings must be plain decimal digits: `BigInt()`
  * alone would also read '0x10', '0b1' or ' 10 ', and throw a RangeError for 1.5.
  */
@@ -1572,7 +1596,7 @@ function buildKdaFee(
   encoder: TextEncoder,
 ): IKDAFee | null {
   if (!kdaFee || !kdaFee.kda) return null
-  if (kdaFee.kda === 'KLV') {
+  if (isKlv(kdaFee.kda)) {
     throw new ValidationError('KDA fee cannot be KLV - use KAppFee and BandwidthFee instead', {
       assetId: kdaFee.kda,
     })
