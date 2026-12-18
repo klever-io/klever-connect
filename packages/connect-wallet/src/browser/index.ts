@@ -16,7 +16,7 @@ import {
   type EncryptOptions,
   type Keystore,
 } from '@klever/connect-crypto'
-import { hexEncode, base64Encode } from '@klever/connect-encoding'
+import { hexEncode, base64Encode, base64Decode } from '@klever/connect-encoding'
 import type {
   KleverWeb,
   KleverHub,
@@ -582,7 +582,10 @@ export class BrowserWallet extends BaseWallet {
    * - Fetches account data for proper transaction construction
    *
    * @param contracts - Array of contract requests to include in the transaction
-   * @param txData - Optional transaction data (for smart contracts or metadata)
+   * @param txData - Optional transaction data (for smart contracts or metadata), each entry
+   *   base64-encoded, as the extension takes it and the node reads it, e.g.
+   *   `base64Encode(new TextEncoder().encode('func@args'))`. In private key mode an entry
+   *   must decode to UTF-8 text.
    * @param options - Optional transaction options
    * @param options.nonce - Manual nonce override (auto-fetched if not provided)
    * @param options.kdaFee - Asset ID to pay fees with (defaults to KLV)
@@ -654,6 +657,24 @@ export class BrowserWallet extends BaseWallet {
         if (options?.nonce !== undefined) {
           builder.nonce(options.nonce)
         }
+
+        // txData is base64, which extension mode hands to the node as is. The builder
+        // takes text and base64-encodes it, so each entry is decoded first; data that is
+        // not UTF-8 text is refused rather than altered
+        if (txData) {
+          const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+          builder.data(
+            txData.map((d, i) => {
+              try {
+                return utf8.decode(base64Decode(d))
+              } catch {
+                throw new WalletError(`txData[${i}] must be base64 of UTF-8 text`)
+              }
+            }),
+          )
+        }
+        // The node reads a 'KLV' kdaFee as paying in KLV, which the builder refuses
+        if (options?.kdaFee && options.kdaFee !== 'KLV') builder.kdaFee({ kda: options.kdaFee })
 
         // Build the transaction
         return await builder.build()

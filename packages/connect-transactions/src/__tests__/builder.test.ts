@@ -116,6 +116,19 @@ describe('TransactionBuilder', () => {
         'KDA fee asset ID is required',
       )
     })
+
+    it('should take the asset ID alone, the only part build() sends to the node', () => {
+      const builder = new TransactionBuilder()
+        .sender(validAddress)
+        .transfer({ receiver: validAddress, amount: 1 })
+        .kdaFee({ kda: 'KFI' })
+
+      expect(builder.buildRequest().kdaFee).toBe('KFI')
+      // Offline, the amount must still be given
+      expect(() => builder.buildProto({ nonce: 1, chainId: '108' })).toThrow(
+        'kdaFee.amount must be greater than 0 for offline building',
+      )
+    })
   })
 
   describe('permissionId', () => {
