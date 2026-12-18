@@ -24,16 +24,18 @@ export interface UseStakingReturn {
    * @param amount - Amount to freeze (number, bigint, or string)
    * @param kda - Optional KDA ID (defaults to KLV if not provided)
    *
-   * @returns TransactionSubmitResult with hash, status, transaction, and wait() method:
+   * @returns TransactionSubmitResult with the hash, once the transaction is broadcast:
    * ```ts
+   * const { provider } = useKlever()
    * const { freeze } = useStaking()
    *
    * const result = await freeze(100000, 'KLV')
    * console.log('Transaction hash:', result.hash)
    *
-   * // Wait for confirmation and get bucketId
-   * const receipt = await result.wait()
-   * const bucketId = receipt.receipts?.[0]?.bucketId || receipt.receipts?.[0]?.data?.[0]
+   * // Wait for confirmation (null when it times out) and get bucketId
+   * const receipt = await provider.waitForTransaction(result.hash)
+   * if (!receipt) throw new Error('Transaction was not confirmed in time')
+   * const { bucketId } = parseReceipt.freeze(receipt) // from @klever/connect-provider
    * console.log('Bucket created:', bucketId)
    * ```
    */
@@ -161,7 +163,7 @@ export function useStaking(options?: TransactionCallbacks): UseStakingReturn {
       }
 
       return await sendTransaction({
-        contractType: TXType.Freeze as 4,
+        contractType: TXType.Freeze,
         ...freezeRequest,
       })
     },
@@ -177,7 +179,7 @@ export function useStaking(options?: TransactionCallbacks): UseStakingReturn {
       }
 
       return await sendTransaction({
-        contractType: TXType.Unfreeze as 5,
+        contractType: TXType.Unfreeze,
         ...unfreezeRequest,
       })
     },
@@ -193,7 +195,7 @@ export function useStaking(options?: TransactionCallbacks): UseStakingReturn {
       }
 
       return await sendTransaction({
-        contractType: TXType.Delegate as 6,
+        contractType: TXType.Delegate,
         ...delegateRequest,
       })
     },
@@ -208,7 +210,7 @@ export function useStaking(options?: TransactionCallbacks): UseStakingReturn {
       }
 
       return await sendTransaction({
-        contractType: TXType.Undelegate as 7,
+        contractType: TXType.Undelegate,
         ...undelegateRequest,
       })
     },
@@ -224,7 +226,7 @@ export function useStaking(options?: TransactionCallbacks): UseStakingReturn {
       }
 
       return await sendTransaction({
-        contractType: TXType.Claim as 9,
+        contractType: TXType.Claim,
         ...claimRequest,
       })
     },
@@ -243,7 +245,7 @@ export function useStaking(options?: TransactionCallbacks): UseStakingReturn {
       }
 
       return await sendTransaction({
-        contractType: TXType.Withdraw as 8,
+        contractType: TXType.Withdraw,
         ...withdrawRequest,
       })
     },

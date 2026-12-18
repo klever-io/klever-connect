@@ -41,6 +41,7 @@ describe('BrowserWallet', () => {
       buildTransaction: vi.fn(),
       sendRawTransactions: vi.fn(),
       getAccount: vi.fn(),
+      getNetwork: vi.fn().mockReturnValue({ chainId: '108' }),
     } as unknown as IProvider
 
     // Mock KleverHub
@@ -349,63 +350,249 @@ describe('BrowserWallet', () => {
   })
 
   describe('Extension Mode - Transactions', () => {
-    it('should build transaction using extension', async () => {
+    const transfer = { contractType: 0 as const, receiver: KLEVER_ADDRESS, amount: 1000000 }
+
+    // The extension builds nothing: the provider builds, the extension only signs
+    const connectExtensionWallet = async (): Promise<BrowserWallet> => {
+      vi.mocked(mockKleverWeb.getWalletAddress).mockReturnValue(KLEVER_ADDRESS)
+      vi.mocked(mockProvider.buildTransaction).mockResolvedValue({
+        result: { RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] } },
+        txHash: '',
+      })
+      vi.mocked(mockProvider.sendRawTransaction).mockResolvedValue('tx-hash' as never)
       const wallet = new BrowserWallet(mockProvider)
       await wallet.connect()
+      return wallet
+    }
 
-      const tx = await wallet.buildTransaction([
-        {
-          contractType: 0,
-          receiver: 'klv1recipient',
-          amount: 1000000,
-        },
-      ])
+    const buildRequest = () => vi.mocked(mockProvider.buildTransaction).mock.calls[0]?.[0]
 
-      expect(tx).toBeDefined()
-      expect(mockKleverWeb.buildTransaction).toHaveBeenCalled()
+    it('should build through the provider and return a Transaction', async () => {
+      const wallet = await connectExtensionWallet()
+
+      const tx = await wallet.buildTransaction([transfer])
+
+      expect(tx).toBeInstanceOf(Transaction)
+      expect(buildRequest()?.sender).toBe(KLEVER_ADDRESS)
+      expect(mockKleverWeb.buildTransaction).not.toHaveBeenCalled()
     })
 
-    it('should broadcast transactions using extension', async () => {
-      const wallet = new BrowserWallet(mockProvider)
-      await wallet.connect()
-
+    it('should broadcast through the provider', async () => {
+      const wallet = await connectExtensionWallet()
+      vi.mocked(mockProvider.sendRawTransactions).mockResolvedValue(['tx-hash-1'] as never)
       const signedTx = new Transaction({
-        RawData: {
-          Sender: new Uint8Array(32),
-          Nonce: 1,
-          Contract: [],
-        },
+        RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] },
         Signature: [new Uint8Array(64)],
       })
 
       const hashes = await wallet.broadcastTransactions([signedTx])
 
-      expect(hashes).toEqual(['tx-hash-123'])
-      expect(mockKleverWeb.broadcastTransactions).toHaveBeenCalledWith([signedTx])
+      expect(hashes).toEqual(['tx-hash-1'])
+      expect(mockKleverWeb.broadcastTransactions).not.toHaveBeenCalled()
     })
 
-    it('should build and sign transfer', async () => {
-      const wallet = new BrowserWallet(mockProvider)
-      await wallet.connect()
+    it('should build a transfer and sign it with the extension', async () => {
+      const wallet = await connectExtensionWallet()
 
-      const tx = await wallet.buildTransfer('klv1recipient', 1000000)
+      const tx = await wallet.buildTransfer(KLEVER_ADDRESS, 1000000, 'KDA-TOKEN')
 
-      expect(tx).toBeDefined()
-      expect(mockKleverWeb.buildTransaction).toHaveBeenCalled()
+      expect(tx.isSigned()).toBe(true)
       expect(mockKleverWeb.signTransaction).toHaveBeenCalled()
+      expect(buildRequest()?.contracts).toEqual([
+        { contractType: 0, receiver: KLEVER_ADDRESS, amount: 1000000, kda: 'KDA-TOKEN' },
+      ])
     })
 
-    it('should build transfer with token', async () => {
-      const wallet = new BrowserWallet(mockProvider)
+    it('should send every field of a vote, which the extension path used to drop', async () => {
+      const wallet = await connectExtensionWallet()
+
+      const result = await wallet.sendTransaction({
+        contractType: 14,
+        proposalId: 5,
+        type: 1,
+        amount: 1000,
+      })
+
+      expect(result.hash).toBe('tx-hash')
+      expect(buildRequest()?.contracts).toEqual([
+        { contractType: 14, proposalId: 5, type: 1, amount: 1000 },
+      ])
+      expect(mockKleverWeb.signTransaction).toHaveBeenCalled()
+      expect(mockProvider.sendRawTransaction).toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a bigint', 1000000n],
+      ['a decimal string', '1000000'],
+    ])('should send %s amount as a number', async (_, amount) => {
+      const wallet = await connectExtensionWallet()
+
+      await wallet.sendTransaction({ ...transfer, amount })
+
+      expect(buildRequest()?.contracts[0]).toMatchObject({ amount: 1000000 })
+    })
+
+    it.each([
+      ['devnet', '10001'],
+      ['localnet', '420420'],
+    ])('should refuse a provider on %s before building', async (_, chainId) => {
+      const wallet = await connectExtensionWallet()
+      vi.mocked(mockProvider.getNetwork).mockReturnValue({ chainId } as never)
+
+      await expect(wallet.buildTransaction([transfer])).rejects.toThrow(
+        `signs only mainnet (108) and testnet (109) transactions; the provider is on chain ${chainId}`,
+      )
+      expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
+    })
+
+    it('should build on testnet', async () => {
+      const wallet = await connectExtensionWallet()
+      vi.mocked(mockProvider.getNetwork).mockReturnValue({ chainId: '109' } as never)
+
+      await wallet.buildTransaction([transfer])
+
+      expect(mockProvider.buildTransaction).toHaveBeenCalled()
+    })
+
+    it('should send no data for an empty txData, as for none', async () => {
+      const wallet = await connectExtensionWallet()
+
+      await wallet.buildTransaction([transfer], [])
+
+      expect(buildRequest()).not.toHaveProperty('data')
+    })
+
+    it.each(['KLV', 'klv', 'Klv'])('should pay the fees in KLV for kdaFee %s', async (kdaFee) => {
+      const wallet = await connectExtensionWallet()
+
+      await wallet.buildTransaction([transfer], undefined, { kdaFee })
+
+      expect(buildRequest()).not.toHaveProperty('kdaFee')
+    })
+
+    it('should send txData, the KDA fee, the nonce and the permission ID', async () => {
+      const wallet = await connectExtensionWallet()
+
+      await wallet.sendTransaction(transfer, ['bWVtbw=='], {
+        kdaFee: 'KFI',
+        nonce: 7,
+        permissionId: 2,
+      })
+
+      expect(buildRequest()).toMatchObject({
+        data: ['bWVtbw=='],
+        kdaFee: 'KFI',
+        nonce: 7,
+        permissionId: 2,
+      })
+    })
+  })
+
+  describe('Call data on the contract (deprecated)', () => {
+    const SC_ADDRESS = 'klv1qqqqqqqqqqqqqpgqga892hrrdfchslux3k2fhg4fkzmma3wv60dq77ccga'
+    const invoke = { contractType: 63 as const, scType: 0 as const, address: SC_ADDRESS as never }
+
+    const connect = async (mode: 'extension' | 'privateKey'): Promise<BrowserWallet> => {
+      vi.mocked(mockKleverWeb.getWalletAddress).mockReturnValue(KLEVER_ADDRESS)
+      vi.mocked(mockProvider.buildTransaction).mockResolvedValue({
+        result: { RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] } },
+        txHash: '',
+      })
+      vi.mocked(mockProvider.sendRawTransaction).mockResolvedValue('tx-hash' as never)
+      if (mode === 'privateKey') global.window.kleverWeb = undefined
+      const wallet =
+        mode === 'privateKey'
+          ? new BrowserWallet(mockProvider, { privateKey: 'a'.repeat(64) })
+          : new BrowserWallet(mockProvider)
+      await wallet.connect()
+      return wallet
+    }
+
+    const buildRequest = () => vi.mocked(mockProvider.buildTransaction).mock.calls[0]?.[0]
+
+    it.each(['extension', 'privateKey'] as const)(
+      'should send function and args as the call data in %s mode',
+      async (mode) => {
+        const wallet = await connect(mode)
+
+        await wallet.sendTransaction({ ...invoke, function: 'add', args: ['2a'] } as never)
+
+        // base64 of 'add@2a'
+        expect(buildRequest()?.data).toEqual(['YWRkQDJh'])
+        expect(buildRequest()?.contracts[0]).not.toHaveProperty('function')
+        expect(buildRequest()?.contracts[0]).not.toHaveProperty('args')
+      },
+    )
+
+    it('should send data on another contract as base64 txData', async () => {
+      const wallet = await connect('extension')
+
+      await wallet.sendTransaction({
+        contractType: 0,
+        receiver: KLEVER_ADDRESS,
+        amount: 1,
+        data: ['bWVtbw=='],
+      } as never)
+
+      expect(buildRequest()?.data).toEqual(['bWVtbw=='])
+      expect(buildRequest()?.contracts[0]).not.toHaveProperty('data')
+    })
+
+    it.each(['extension', 'privateKey'] as const)(
+      'should ignore an empty data field in %s mode',
+      async (mode) => {
+        const wallet = await connect(mode)
+
+        await wallet.sendTransaction({
+          contractType: 0,
+          receiver: KLEVER_ADDRESS,
+          amount: 1,
+          data: '',
+        } as never)
+
+        expect(buildRequest()).not.toHaveProperty('data')
+      },
+    )
+
+    it('should refuse call data both on the contract and in txData', async () => {
+      const wallet = await connect('extension')
+
+      await expect(
+        wallet.sendTransaction({ ...invoke, function: 'add' } as never, ['YWRk']),
+      ).rejects.toThrow('not both')
+      expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
+    })
+
+    it('should warn once that it is deprecated', async () => {
+      vi.resetModules()
+      const { BrowserWallet: FreshWallet } = await import('../browser')
+      vi.mocked(mockKleverWeb.getWalletAddress).mockReturnValue(KLEVER_ADDRESS)
+      vi.mocked(mockProvider.buildTransaction).mockResolvedValue({
+        result: { RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] } },
+        txHash: '',
+      })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const wallet = new FreshWallet(mockProvider)
       await wallet.connect()
 
-      await wallet.buildTransfer('klv1recipient', 1000000, 'KDA-TOKEN')
+      await wallet.sendTransaction({ ...invoke, function: 'add' } as never)
+      await wallet.sendTransaction({ ...invoke, function: 'add' } as never)
 
-      const buildCall = vi.mocked(mockKleverWeb.buildTransaction).mock.calls[0]
-      const contract = buildCall[0][0].payload as { kda?: string; assetId?: string }
-      expect(contract.kda).toBe('KDA-TOKEN')
-      expect(contract.assetId).toBe('KDA-TOKEN')
+      expect(warn).toHaveBeenCalledTimes(1)
+      warn.mockRestore()
     })
+
+    it.each(['extension', 'privateKey'] as const)(
+      'should refuse an invoke without call data before building in %s mode',
+      async (mode) => {
+        const wallet = await connect(mode)
+
+        await expect(wallet.sendTransaction(invoke)).rejects.toThrow(
+          'A smart contract invoke needs its call data in txData',
+        )
+        expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
+      },
+    )
   })
 
   describe('Extension Mode - Extension-Only Methods', () => {
@@ -645,6 +832,23 @@ describe('BrowserWallet', () => {
       expect(mockProvider.buildTransaction).toHaveBeenCalled()
     })
 
+    it('should build on any chain in private key mode, since no extension signs', async () => {
+      global.window.kleverWeb = undefined
+      vi.mocked(mockProvider.getNetwork).mockReturnValue({ chainId: '420420' } as never)
+      vi.mocked(mockProvider.buildTransaction).mockResolvedValue({
+        result: { RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] } },
+        txHash: '',
+      })
+      const wallet = new BrowserWallet(mockProvider, { privateKey: 'a'.repeat(64) })
+      await wallet.connect()
+
+      await wallet.buildTransaction([
+        { contractType: 0, receiver: KLEVER_ADDRESS, amount: 1000000 },
+      ])
+
+      expect(mockProvider.buildTransaction).toHaveBeenCalled()
+    })
+
     describe('buildTransaction txData and kdaFee', () => {
       const transfer = { contractType: 0 as const, receiver: KLEVER_ADDRESS, amount: 1000000 }
 
@@ -694,15 +898,23 @@ describe('BrowserWallet', () => {
         expect(request?.data).toEqual(txData)
       })
 
-      it.each([
-        ['base64 of bytes that are not UTF-8 text', ['memo'], 0],
-        // A lenient decoder reads 'memo' from it; the node's Go decoder refuses it too
-        ['base64 without its padding', ['bWVtbw==', 'bWVtbw'], 1],
-      ])('should refuse a txData entry that is %s rather than alter it', async (_, txData, i) => {
+      it('should send bytes that are not UTF-8 text unchanged', async () => {
+        const wallet = await connectPrivateKeyWallet()
+        // base64 of 99 E8 9E, which is not UTF-8 text
+        const txData = ['memo']
+
+        await wallet.buildTransaction([transfer], txData)
+
+        const request = vi.mocked(mockProvider.buildTransaction).mock.calls[0]?.[0]
+        expect(request?.data).toEqual(txData)
+      })
+
+      it('should refuse a txData entry that is base64 without its padding rather than alter it', async () => {
         const wallet = await connectPrivateKeyWallet()
 
-        await expect(wallet.buildTransaction([transfer], txData)).rejects.toThrow(
-          `Failed to build transaction: txData[${i}] must be base64 of UTF-8 text`,
+        // A lenient decoder reads 'memo' from it; the node's Go decoder refuses it too
+        await expect(wallet.buildTransaction([transfer], ['bWVtbw==', 'bWVtbw'])).rejects.toThrow(
+          'Failed to build transaction: txData[1] must be base64',
         )
         expect(mockProvider.buildTransaction).not.toHaveBeenCalled()
       })
@@ -768,33 +980,23 @@ describe('BrowserWallet', () => {
     })
 
     it('should handle broadcast errors', async () => {
-      mockKleverWeb.broadcastTransactions = vi
-        .fn()
-        .mockResolvedValue({ error: 'Broadcast failed', data: null })
+      vi.mocked(mockKleverWeb.getWalletAddress).mockReturnValue(KLEVER_ADDRESS)
+      vi.mocked(mockProvider.buildTransaction).mockResolvedValue({
+        result: { RawData: { Sender: new Uint8Array(32), Nonce: 1, Contract: [] } },
+        txHash: '',
+      })
+      vi.mocked(mockProvider.sendRawTransaction).mockRejectedValue(new Error('Broadcast failed'))
 
       const wallet = new BrowserWallet(mockProvider)
       await wallet.connect()
 
-      const signedTx = new Transaction({
-        RawData: {
-          Sender: new Uint8Array(32),
-          Nonce: 1,
-          Contract: [],
-        },
-        Signature: [new Uint8Array(64)],
-      })
-
-      // sendTransaction uses broadcastTransactions internally
-      mockKleverWeb.buildTransaction = vi.fn().mockResolvedValue(signedTx)
-      mockKleverWeb.signTransaction = vi.fn().mockResolvedValue(signedTx)
-
       await expect(
         wallet.sendTransaction({
           contractType: 0,
-          receiver: 'klv1test',
+          receiver: KLEVER_ADDRESS,
           amount: 1000,
         }),
-      ).rejects.toThrow('Broadcast failed')
+      ).rejects.toThrow(/^Failed to send transaction: Broadcast failed$/)
     })
   })
 
