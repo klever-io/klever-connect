@@ -1,12 +1,6 @@
-import { isBrowser, isValidAddress, TXType, WalletError } from '@klever/connect-core'
-import type { KleverAddress, TransactionHash } from '@klever/connect-core'
-import type {
-  ContractRequestData,
-  TransferRequest,
-  TransactionSubmitResult,
-  IProvider,
-  NetworkURI,
-} from '@klever/connect-provider'
+import { isBrowser, isValidAddress, WalletError } from '@klever/connect-core'
+import type { KleverAddress } from '@klever/connect-core'
+import type { ContractRequestData, IProvider, NetworkURI } from '@klever/connect-provider'
 import { Transaction } from '@klever/connect-transactions'
 import type { PrivateKey, Signature } from '@klever/connect-crypto'
 import {
@@ -16,18 +10,19 @@ import {
   type EncryptOptions,
   type Keystore,
 } from '@klever/connect-crypto'
-import { hexEncode, base64Encode, base64Decode } from '@klever/connect-encoding'
-import type {
-  KleverWeb,
-  KleverHub,
-  KleverHubAccountEvent,
-  IContractRequest,
-} from '../types/browser-types'
-import type { WalletConfig } from '../types/wallet'
+import { hexEncode } from '@klever/connect-encoding'
+import type { KleverWeb, KleverHub, KleverHubAccountEvent } from '../types/browser-types'
+import type { WalletConfig, WalletTransactionOptions } from '../types/wallet'
 import { BaseWallet } from '../base'
 
 // Ensure window is typed (browser environment only - this file should only run in browser)
 declare const window: Window & typeof globalThis
+
+/**
+ * The chain IDs the Klever extension signs for: mainnet and testnet. It refuses a
+ * transaction for any other chain (klever-extension `canonicalRawData.ts`, checkChainId).
+ */
+const EXTENSION_CHAIN_IDS: readonly string[] = ['108', '109']
 
 function isKleverAccountEvent(event: KleverHubAccountEvent): boolean {
   if (typeof event.chain === 'string') {
@@ -121,7 +116,6 @@ export class BrowserWallet extends BaseWallet {
   private _kleverHub?: KleverHub
   private _privateKey?: PrivateKey | undefined
   private _mode: 'extension' | 'privateKey' = 'extension'
-  private _useExtensionBroadcast: boolean = true
   private _lastEmittedAddress?: string | undefined
   private _accountChangeDebounceTimer?: NodeJS.Timeout | undefined
 
@@ -568,201 +562,41 @@ export class BrowserWallet extends BaseWallet {
   }
 
   /**
-   * Build an unsigned transaction
+   * Build an unsigned transaction, as `BaseWallet.buildTransaction()` does. In extension
+   * mode it first refuses a provider on a chain other than mainnet or testnet, which the
+   * extension would not sign.
    *
-   * Creates a transaction with the specified contracts and parameters.
-   * The transaction is built but not signed.
+   * The page can't see which of the two networks the signing account is on: the
+   * extension checks that itself when it signs. This reads the chain ID the provider is
+   * configured with, not the one in the transaction the node returns.
    *
-   * **Extension Mode:**
-   * - Uses KleverWeb extension's transaction builder
-   * - Automatically fetches nonce and other parameters
-   *
-   * **Private Key Mode:**
-   * - Uses TransactionBuilder with provider
-   * - Fetches account data for proper transaction construction
-   *
-   * @param contracts - Array of contract requests to include in the transaction
-   * @param txData - Optional transaction data (for smart contracts or metadata), each entry
-   *   base64-encoded, as the extension takes it and the node reads it, e.g.
-   *   `base64Encode(new TextEncoder().encode('func@args'))`. In private key mode an entry
-   *   must decode to UTF-8 text.
-   * @param options - Optional transaction options
-   * @param options.nonce - Manual nonce override (auto-fetched if not provided)
-   * @param options.kdaFee - Asset ID to pay fees with (defaults to KLV)
-   *
-   * @returns Unsigned transaction ready to be signed
-   *
-   * @throws {WalletError} If wallet is not connected
-   * @throws {WalletError} If transaction building fails
-   *
-   * @example
-   * ```typescript
-   * // Build a simple transfer
-   * const tx = await wallet.buildTransaction([
-   *   {
-   *     contractType: TXType.Transfer,
-   *     receiver: 'klv1...',
-   *     amount: '1000000',
-   *   }
-   * ])
-   *
-   * // Sign and broadcast
-   * const signedTx = await wallet.signTransaction(tx)
-   * const hash = await wallet.broadcastTransaction(signedTx)
-   * ```
-   *
-   * @example
-   * ```typescript
-   * // Build multi-contract transaction
-   * const tx = await wallet.buildTransaction([
-   *   { contractType: TXType.Transfer, receiver: 'klv1...', amount: '1000000' },
-   *   { contractType: TXType.Claim, claimType: 0 },
-   * ])
-   * ```
-   *
-   * @example
-   * ```typescript
-   * // Build with custom nonce and KDA fee
-   * const tx = await wallet.buildTransaction(
-   *   [{ contractType: TXType.Transfer, receiver: 'klv1...', amount: '1000000' }],
-   *   undefined,
-   *   { nonce: 42, kdaFee: 'KFI' }
-   * )
-   * ```
+   * @throws {WalletError} In extension mode, if the provider's chain ID is not 108 or 109
    */
-  async buildTransaction(
+  override async buildTransaction(
     contracts: ContractRequestData[],
     txData?: string[],
-    options?: { nonce?: number; kdaFee?: string },
+    options?: WalletTransactionOptions,
   ): Promise<Transaction> {
-    if (!this._connected) {
-      throw new WalletError('Wallet not connected')
-    }
-
-    // Private key mode - use TransactionBuilder
-    if (this._mode === 'privateKey') {
-      try {
-        const { TransactionBuilder } = await import('@klever/connect-transactions')
-        const builder = new TransactionBuilder(this._provider)
-
-        // Add all contracts
-        for (const contract of contracts) {
-          builder.addContract(contract)
-        }
-
-        // Set sender
-        builder.sender(this._address)
-
-        // Set nonce if provided, otherwise auto-fetch
-        if (options?.nonce !== undefined) {
-          builder.nonce(options.nonce)
-        }
-
-        // txData is base64, which extension mode hands to the node as is. The builder
-        // takes text and base64-encodes it, so each entry is decoded first; data that is
-        // not UTF-8 text is refused rather than altered
-        if (txData) {
-          const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-          builder.data(
-            txData.map((d, i) => {
-              try {
-                return utf8.decode(base64Decode(d))
-              } catch {
-                throw new WalletError(`txData[${i}] must be base64 of UTF-8 text`)
-              }
-            }),
-          )
-        }
-        // The node reads a 'KLV' kdaFee as paying in KLV, which the builder refuses
-        if (options?.kdaFee && options.kdaFee !== 'KLV') builder.kdaFee({ kda: options.kdaFee })
-
-        // Build the transaction
-        return await builder.build()
-      } catch (error) {
+    if (this._mode === 'extension') {
+      const { chainId } = this._provider.getNetwork()
+      if (!EXTENSION_CHAIN_IDS.includes(chainId)) {
         throw new WalletError(
-          `Failed to build transaction: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          `The Klever extension signs only mainnet (108) and testnet (109) transactions; the provider is on chain ${chainId}`,
         )
       }
     }
-
-    // Extension mode - use KleverWeb
-    if (!this._kleverWeb) {
-      throw new WalletError('Extension not available')
-    }
-
-    try {
-      // KleverWeb accepts contracts with 'type' field and deconstructs payload internally
-      // Since it converts { type, payload } back to { ...payload, contractType: type },
-      // we can pass ContractRequestData directly by aliasing contractType as type
-      const extensionContracts = contracts.map((contract) => ({
-        type: contract.contractType,
-        payload: contract,
-      })) as IContractRequest[]
-
-      return await this._kleverWeb.buildTransaction(extensionContracts, txData, options)
-    } catch (error) {
-      throw new WalletError(
-        `Failed to build transaction: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      )
-    }
-  }
-
-  /**
-   * Broadcast multiple signed transactions to the network in a single batch
-   * In extension mode: Uses KleverWeb extension
-   * In private key mode: Uses provider.sendRawTransactions
-   * @param signedTxs Array of signed transactions
-   * @returns Array of transaction hashes
-   */
-  override async broadcastTransactions(signedTxs: Transaction[]): Promise<TransactionHash[]> {
-    if (!this._connected) {
-      throw new WalletError('Wallet not connected')
-    }
-
-    // Private key mode - use provider
-    if (this._mode === 'privateKey') {
-      // Use the base class implementation which calls provider.sendRawTransactions
-      return super.broadcastTransactions(signedTxs)
-    }
-
-    // Extension mode - use KleverWeb
-    if (!this._kleverWeb) {
-      throw new WalletError('Extension not available')
-    }
-
-    try {
-      const response = await this._kleverWeb.broadcastTransactions(signedTxs)
-
-      // Extract hashes from extension response
-      if (response.error) {
-        throw new WalletError(response.error)
-      }
-
-      if (response.data?.txsHashes) {
-        return response.data.txsHashes as TransactionHash[]
-      }
-
-      // Fallback: compute hashes locally if extension didn't return them
-      return signedTxs.map((tx) => tx.getHash() as TransactionHash)
-    } catch (error) {
-      throw new WalletError(
-        `Failed to broadcast transactions: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      )
-    }
+    return super.buildTransaction(contracts, txData, options)
   }
 
   /**
    * Build and sign a transfer transaction
    *
-   * Convenience method that combines building and signing a transfer in one call.
+   * Convenience method that combines `buildTransaction()` and `signTransaction()`:
+   * the user confirms it in the extension in extension mode, and it is signed at
+   * once in private key mode.
    *
-   * **Extension Mode:**
-   * - Uses KleverWeb extension
-   * - User confirms the transfer in extension UI
-   *
-   * **Private Key Mode:**
-   * - Uses TransactionBuilder + local signing
-   * - Signs immediately without confirmation
+   * @deprecated Use `buildTransaction([{ contractType: 0, receiver, amount, kda }])`
+   *   and `signTransaction()`. Removed in the next major.
    *
    * @param to - Recipient address (bech32 format)
    * @param amount - Amount to transfer in smallest units (KLV has 6 decimals)
@@ -794,29 +628,10 @@ export class BrowserWallet extends BaseWallet {
    * ```
    */
   async buildTransfer(to: string, amount: string | number, token?: string): Promise<Transaction> {
-    const contract: ContractRequestData = {
-      contractType: TXType.Transfer,
-      toAddress: to,
-      receiver: to,
-      amount: amount.toString(),
-      ...(token && {
-        kda: token,
-        assetId: token, // Include both for compatibility
-      }),
-    } as ContractRequestData
-
-    const unsignedTx = await this.buildTransaction([contract])
-
-    // Private key mode - sign locally
-    if (this._mode === 'privateKey') {
-      return await this.signTransaction(unsignedTx)
-    }
-
-    // Extension mode - sign with extension
-    if (!this._kleverWeb) {
-      throw new WalletError('KleverWeb not available')
-    }
-    return await this._kleverWeb.signTransaction(unsignedTx)
+    const unsignedTx = await this.buildTransaction([
+      { contractType: 0, receiver: to, amount, ...(token && { kda: token }) },
+    ])
+    return this.signTransaction(unsignedTx)
   }
 
   /**
@@ -1050,186 +865,6 @@ export class BrowserWallet extends BaseWallet {
         `Failed to validate signature: ${error instanceof Error ? error.message : 'Unknown error'}`,
       )
     }
-  }
-
-  /**
-   * Extract transaction data from contract payload
-   * Handles smart contract calls and regular transaction data
-   */
-  private extractTxData(
-    contractType: number,
-    payload: Record<string, unknown>,
-  ): string[] | undefined {
-    if (contractType === 63) {
-      // SmartContract type - build call input
-      const func = payload['function']
-      const args = payload['args']
-      if (func && args && Array.isArray(args)) {
-        const funcStr = typeof func === 'string' ? func : JSON.stringify(func)
-        const dataString = args.length > 0 ? `${funcStr}@${args.join('@')}` : funcStr
-        // Use base64Encode for consistent cross-platform encoding
-        const callInput = base64Encode(new TextEncoder().encode(dataString))
-        return [callInput]
-      }
-    } else {
-      // Regular transaction data
-      const data = payload['data']
-      if (data) {
-        return Array.isArray(data) ? (data as string[]) : [data as string]
-      }
-    }
-    return undefined
-  }
-
-  /**
-   * Build standard payload from contract data
-   * Filters out non-standard fields like function/args/data
-   */
-  private buildStandardPayload(payload: Record<string, unknown>): Record<string, unknown> {
-    const standardFields = [
-      'toAddress',
-      'amount',
-      'kda',
-      'kdaId',
-      'assetId',
-      'ticker',
-      'ownerAddress',
-      'precision',
-      'initialSupply',
-      'maxSupply',
-      'blsPublicKey',
-      'canDelegate',
-      'commission',
-      'rewardAddress',
-      'bucketId',
-      'address',
-      'callValue',
-      'scType',
-      'marketplaceId',
-      'currencyId',
-      'price',
-      'orderType',
-      'message',
-      'receiver',
-    ]
-
-    const standardPayload: Record<string, unknown> = {}
-    for (const field of standardFields) {
-      if (field in payload) {
-        const value = payload[field]
-        if (value !== undefined) {
-          standardPayload[field] = value
-        }
-      }
-    }
-    return standardPayload
-  }
-
-  /**
-   * Send a generic transaction
-   * In extension mode: Uses KleverWeb extension for building and broadcasting
-   * In private key mode: Uses base implementation (local signing + provider broadcast)
-   */
-  override async sendTransaction(contract: ContractRequestData): Promise<TransactionSubmitResult> {
-    if (!this._connected) {
-      throw new WalletError('Wallet not connected')
-    }
-
-    // Private key mode - use base implementation (local signing)
-    if (this._mode === 'privateKey') {
-      return super.sendTransaction(contract)
-    }
-
-    // Extension mode - use KleverWeb
-    if (!this._kleverWeb) {
-      throw new WalletError('Extension not available')
-    }
-
-    try {
-      const { contractType, ...payload } = contract
-      const txPayload = payload as Record<string, unknown>
-
-      // Extract transaction data
-      const txData = this.extractTxData(contractType, txPayload)
-
-      // Build standard payload
-      const standardPayload = this.buildStandardPayload(txPayload)
-
-      // Build transaction using extension
-      const unsignedTx = await this.buildTransaction(
-        [{ contractType, ...standardPayload } as ContractRequestData],
-        txData,
-      )
-
-      // Sign transaction
-      const signedTx = await this._kleverWeb.signTransaction(unsignedTx)
-
-      // Broadcast transaction
-      const hashes = await this.broadcastTransactions([signedTx])
-
-      if (!hashes || hashes.length === 0) {
-        throw new WalletError('Failed to broadcast transaction')
-      }
-
-      const hash = hashes[0]
-      if (!hash) {
-        throw new WalletError('Invalid transaction hash')
-      }
-
-      return {
-        hash,
-        status: 'pending',
-      }
-    } catch (error) {
-      throw new WalletError(
-        `Failed to send transaction: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      )
-    }
-  }
-
-  /**
-   * Transfer tokens to another address
-   * In extension mode: Uses KleverWeb extension
-   * In private key mode: Uses base implementation
-   */
-  override async transfer(params: TransferRequest): Promise<TransactionSubmitResult> {
-    // Private key mode - use base implementation
-    if (this._mode === 'privateKey') {
-      return super.transfer(params)
-    }
-
-    // Extension mode with broadcast support
-    if (this._useExtensionBroadcast && this._kleverWeb) {
-      try {
-        // buildTransfer already builds and signs the transaction
-        const signedTx = await this.buildTransfer(
-          params.receiver,
-          params.amount.toString(),
-          params.kda,
-        )
-        const hashes = await this.broadcastTransactions([signedTx])
-
-        if (!hashes || hashes.length === 0) {
-          throw new WalletError('Failed to broadcast transaction')
-        }
-
-        const hash = hashes[0]
-        if (!hash) {
-          throw new WalletError('Invalid transaction hash')
-        }
-
-        return {
-          hash,
-          status: 'pending',
-        }
-      } catch (error) {
-        // Fallback to regular provider broadcast
-        console.warn('Extension broadcast failed, falling back to provider:', error)
-      }
-    }
-
-    // Use the default implementation
-    return super.transfer(params)
   }
 
   /**

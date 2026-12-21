@@ -194,10 +194,10 @@ describe('buildProto() encoding', () => {
     const tx = TransactionBuilder.create()
       .transfer({ receiver: RECEIVER, amount: 1 })
       .freeze({ amount: 1000, kda: 'KFI' })
-      .smartContract({ scType: 0, address: SC_ADDRESS as never })
+      .withdraw({ withdrawType: 0 })
       .buildProto(base)
 
-    expect(tx.RawData?.Contract?.map((c) => c.Type ?? 0)).toEqual([0, 4, 63])
+    expect(tx.RawData?.Contract?.map((c) => c.Type ?? 0)).toEqual([0, 4, 8])
   })
 
   it('should encode a deploy without an address and a call value by asset', () => {

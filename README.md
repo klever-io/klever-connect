@@ -17,21 +17,22 @@ pnpm add @klever/connect
 ```
 
 ```typescript
-import { Klever, Wallet, parseKLV } from '@klever/connect'
+import { KleverProvider, Wallet, parseKLV } from '@klever/connect'
 
-// Initialize provider
-const klever = new Klever({ network: 'mainnet' })
+// Connect to the network
+const provider = new KleverProvider('mainnet')
 
 // Create wallet (signer)
-const wallet = new Wallet(privateKey, klever)
+const wallet = new Wallet(provider, privateKey)
+await wallet.connect()
 
 // Send transaction
-const tx = await wallet.sendTransaction({
-  to: 'klv1abc...',
-  value: parseKLV('100'),
+const result = await wallet.transfer({
+  receiver: 'klv1abc...',
+  amount: parseKLV('100'),
 })
 
-console.log('Transaction hash:', tx.hash)
+console.log('Transaction hash:', result.hash)
 ```
 
 ## 🎯 Why Klever Connect?
@@ -44,7 +45,7 @@ Built by Web3 developers, for Web3 developers. If you've used ethers.js or web3.
 - 📦 **Modular Architecture** - Import only what you need, tree-shakeable design
 - 🔷 **Full TypeScript Support** - First-class TypeScript with branded types for safety
 - ⚡ **Modern Async/Await API** - Clean, promise-based interfaces
-- 🔌 **Multiple Wallet Support** - Hardware, browser extension, and mobile wallets
+- 🔌 **Multiple Wallet Support** - Private key, mnemonic (HD), and browser extension
 - ⚛️ **React Ready** - Built-in hooks and components for dApps
 - 🛡️ **Security First** - Audited cryptographic operations
 - 📱 **Works Everywhere** - Node.js, browsers, React Native
@@ -58,10 +59,12 @@ Built by Web3 developers, for Web3 developers. If you've used ethers.js or web3.
 Connect to Klever blockchain to read data:
 
 ```typescript
+import { KleverProvider, createKleverAddress } from '@klever/connect'
+
 const provider = new KleverProvider('mainnet')
 
 // Read blockchain data
-const balance = await provider.getBalance('klv1...')
+const balance = await provider.getBalance(createKleverAddress('klv1...'))
 const block = await provider.getBlock('latest')
 const tx = await provider.getTransaction(txHash)
 ```
@@ -71,14 +74,19 @@ const tx = await provider.getTransaction(txHash)
 Sign and send transactions:
 
 ```typescript
+import { BrowserWallet, Wallet, WalletFactory } from '@klever/connect'
+
 // From private key
-const wallet = new Wallet(privateKey, provider)
+const wallet = new Wallet(provider, privateKey)
 
 // From mnemonic (HD Wallet)
-const hdWallet = Wallet.fromMnemonic(mnemonic, provider)
+const hdWallet = await new WalletFactory(provider).fromMnemonic(mnemonic)
 
-// Connect browser extension
-const browserWallet = await BrowserWallet.connect()
+// Klever browser extension
+const browserWallet = new BrowserWallet(provider)
+
+// Connect a wallet before using it
+await wallet.connect()
 ```
 
 #### Offline Transaction Building
@@ -86,7 +94,7 @@ const browserWallet = await BrowserWallet.connect()
 Build transactions without network access:
 
 ```typescript
-import { TransactionBuilder, parseKLV } from '@klever/connect'
+import { TransactionBuilder, crypto, parseKLV } from '@klever/connect'
 
 // Everything the node would fill in is given here: sender, nonce, chain ID and fees
 const tx = TransactionBuilder.create()
@@ -98,8 +106,8 @@ const tx = TransactionBuilder.create()
     fees: { kAppFee: 1000000, bandwidthFee: 2000000 },
   })
 
-// Sign offline
-await tx.sign(privateKey)
+// Sign offline, with the private key in hex
+await tx.sign(crypto.importPrivateKey(privateKey))
 
 // Broadcast later, from a connected machine
 const hash = await provider.sendRawTransaction(tx.toHex())
@@ -117,42 +125,46 @@ import { Contract } from '@klever/connect'
 const contract = new Contract(address, abi, wallet)
 
 // Read contract state
-const balance = await contract.balanceOf(address)
+const balance = await contract.call('balanceOf', wallet.address)
 
 // Send transaction
-const tx = await contract.transfer(recipient, amount)
-await tx.wait() // Wait for confirmation
+const result = await contract.invoke('transfer', recipient, amount)
+await provider.waitForTransaction(result.hash) // Wait for confirmation
 ```
 
 ### React Integration
 
 ```tsx
-import { KleverProvider, useKlever } from '@klever/connect-react'
+import { parseKLV } from '@klever/connect-core'
+import { KleverProvider, useBalance, useKlever, useTransaction } from '@klever/connect-react'
 
 function App() {
   return (
-    <KleverProvider network="mainnet">
+    <KleverProvider config={{ network: 'mainnet' }}>
       <MyDApp />
     </KleverProvider>
   )
 }
 
 function MyDApp() {
-  const { account, balance, sendTransaction } = useKlever()
+  const { connect, isConnected, address } = useKlever()
+  const { balance } = useBalance()
+  const { sendKLV, isLoading } = useTransaction()
+
+  if (!isConnected) return <button onClick={connect}>Connect Wallet</button>
 
   const handleSend = async () => {
-    const tx = await sendTransaction({
-      to: recipient,
-      value: parseKLV('10'),
-    })
-    console.log('Sent:', tx.hash)
+    const result = await sendKLV('klv1recipient...', parseKLV('10'))
+    console.log('Sent:', result.hash)
   }
 
   return (
     <div>
-      <p>Account: {account}</p>
-      <p>Balance: {formatKLV(balance)} KLV</p>
-      <button onClick={handleSend}>Send KLV</button>
+      <p>Account: {address}</p>
+      <p>Balance: {balance?.formatted} KLV</p>
+      <button onClick={handleSend} disabled={isLoading}>
+        Send 10 KLV
+      </button>
     </div>
   )
 }
@@ -162,21 +174,26 @@ function MyDApp() {
 
 The SDK is organized into focused, modular packages:
 
-| Package                     | Description                                     | Size  |
-| --------------------------- | ----------------------------------------------- | ----- |
-| `@klever/connect`           | Main entry point - includes everything you need | ~50KB |
-| `@klever/connect-core`      | Core types, constants, and errors               | ~5KB  |
-| `@klever/connect-provider`  | Network communication layer                     | ~15KB |
-| `@klever/connect-wallet`    | Wallet and signer implementations               | ~20KB |
-| `@klever/connect-contracts` | Smart contract interactions                     | ~10KB |
-| `@klever/connect-react`     | React hooks and components                      | ~8KB  |
+| Package                        | Description                                                           | Gzipped |
+| ------------------------------ | --------------------------------------------------------------------- | ------- |
+| `@klever/connect`              | Main entry point: re-exports every package below except the React one | ~1KB    |
+| `@klever/connect-core`         | Core types, constants, and errors                                     | ~6KB    |
+| `@klever/connect-encoding`     | Protocol Buffer encoding                                              | ~38KB   |
+| `@klever/connect-crypto`       | Signing, keys, and HD wallets                                         | ~7KB    |
+| `@klever/connect-provider`     | Network communication layer                                           | ~17KB   |
+| `@klever/connect-transactions` | Transaction building                                                  | ~13KB   |
+| `@klever/connect-contracts`    | Smart contract interactions                                           | ~18KB   |
+| `@klever/connect-wallet`       | Wallet and signer implementations                                     | ~10KB   |
+| `@klever/connect-react`        | React hooks and components, installed separately                      | ~5KB    |
+
+Each size is the package's own code, without its dependencies.
 
 ### Advanced Usage - Selective Imports
 
 ```typescript
 // Import only what you need for smaller bundles
 import { KleverProvider } from '@klever/connect-provider'
-import { Wallet } from '@klever/connect-wallet'
+import { NodeWallet } from '@klever/connect-wallet'
 import { parseKLV } from '@klever/connect-core'
 ```
 
@@ -195,10 +212,11 @@ const tx = await wallet.sendTransaction({
 
 // Klever (similar API)
 const provider = new KleverProvider('mainnet')
-const wallet = new Wallet(privateKey, provider)
-const tx = await wallet.sendTransaction({
-  to: address,
-  value: parseKLV('1.0'),
+const wallet = new Wallet(provider, privateKey) // the provider comes first
+await wallet.connect()
+const tx = await wallet.transfer({
+  receiver: address,
+  amount: parseKLV('1.0'),
 })
 ```
 
@@ -214,59 +232,75 @@ const tx = await wallet.sendTransaction({
 ### Staking Operations
 
 ```typescript
-// Delegate to validator
-await klever.staking.delegate(validatorAddress, parseKLV('1000'))
+import { TXType, parseKLV } from '@klever/connect'
+
+// Freeze KLV: this creates a bucket
+await wallet.sendTransaction({
+  contractType: TXType.Freeze,
+  amount: parseKLV('1000'),
+  kda: 'KLV',
+})
+
+// Delegate the bucket to a validator
+await wallet.sendTransaction({
+  contractType: TXType.Delegate,
+  receiver: validatorAddress,
+  bucketId,
+})
 
 // Undelegate
-await klever.staking.undelegate(validatorAddress, parseKLV('500'))
+await wallet.sendTransaction({ contractType: TXType.Undelegate, bucketId })
 
-// Claim rewards
-await klever.staking.claim()
+// Claim staking rewards
+await wallet.sendTransaction({ contractType: TXType.Claim, claimType: 0, id: 'KLV' })
 ```
 
 ### Asset Management
 
 ```typescript
+import { TXType, parseUnits } from '@klever/connect'
+
 // Create custom token
-await klever.assets.create({
+await wallet.sendTransaction({
+  contractType: TXType.CreateAsset,
+  type: 0, // 0 = fungible token, 1 = NFT collection
   name: 'MyToken',
   ticker: 'MTK',
+  ownerAddress: wallet.address,
   precision: 6,
-  maxSupply: 1000000,
+  maxSupply: parseUnits('1000000', 6),
 })
 
 // Freeze/unfreeze assets
-await klever.assets.freeze(assetId, amount)
+await wallet.sendTransaction({ contractType: TXType.Freeze, amount, kda: assetId })
+await wallet.sendTransaction({ contractType: TXType.Unfreeze, kda: assetId })
 ```
 
 ### Transaction Monitoring
 
 ```typescript
 // Watch for events
-provider.on('block', (blockNumber) => {
+provider.on('block', ({ blockNumber }) => {
   console.log('New block:', blockNumber)
 })
+provider.connect()
 
-// Transaction receipts with events
-const receipt = await tx.wait()
-console.log('Events:', receipt.events)
+// Wait for a transaction: null when it times out
+const tx = await provider.waitForTransaction(result.hash)
+console.log('Status:', tx?.status)
+console.log('Events:', tx?.logs?.events)
 ```
 
 ## 🧪 Testing
 
+Try your code on testnet, with KLV from the faucet:
+
 ```typescript
-import { MockProvider, testAccounts } from '@klever/connect/testing'
+import { KleverProvider, createKleverAddress } from '@klever/connect'
 
-// Use mock provider for testing
-const provider = new MockProvider()
-const [account1, account2] = testAccounts
-
-// Fund test accounts
-await provider.fund(account1.address, parseKLV('1000'))
-
-// Test your code
-const balance = await provider.getBalance(account1.address)
-expect(formatKLV(balance)).toBe('1000')
+const provider = new KleverProvider('testnet')
+const { txHash } = await provider.requestTestKLV(createKleverAddress('klv1...'))
+await provider.waitForTransaction(txHash)
 ```
 
 ## 📊 Performance
@@ -305,15 +339,13 @@ pnpm build
 ## 📖 Resources
 
 - 📚 [Full Documentation](https://docs.klever.org)
-- 💬 [Forum Community](https://forum.klerver.org)
+- 💬 [Forum Community](https://forum.klever.org)
 - 🐛 [Issue Tracker](https://github.com/klever-io/klever-connect/issues)
-- 📹 [Video Tutorials](https://youtube.com/klever)
-- 🎮 [Interactive Playground](https://playground.klever.org)
 
 ## 🏆 Projects Using Klever Connect
 
 - [KleverScan](https://kleverscan.org) - Blockchain Explorer
-- [Klever Wallet](https://klever.io/wallet) - Official Wallet
+- [Klever Wallet](https://klever.io) - Official Wallet
 - [BitcoinME](https://defi.bitcoin.me) - Decentralized Exchange on Klever Blockchain
 
 ## 📄 License
