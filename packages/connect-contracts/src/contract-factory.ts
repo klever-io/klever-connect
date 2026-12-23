@@ -32,6 +32,7 @@
  *
  * // Wait for deployment to complete
  * const receipt = await provider.waitForTransaction(deployTx.hash)
+ * if (!receipt) throw new Error('Deployment was not confirmed in time')
  *
  * // Get deployed address
  * const address = ContractFactory.getDeployedAddress(receipt)
@@ -179,6 +180,7 @@ export class ContractFactory {
    *
    * // Wait for deployment
    * const receipt = await provider.waitForTransaction(token.deployTransaction.hash)
+   * if (!receipt) throw new Error('Deployment was not confirmed in time')
    *
    * // Get deployed address
    * const address = ContractFactory.getDeployedAddress(receipt)
@@ -280,6 +282,7 @@ export class ContractFactory {
    * // Wait for deployment
    * const tx = contract.deployTransaction
    * const receipt = await provider.waitForTransaction(tx.hash)
+   * if (!receipt) throw new Error('Deployment was not confirmed in time')
    *
    * // Extract deployed address
    * const address = ContractFactory.getDeployedAddress(receipt)
