@@ -202,7 +202,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.TXContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.TXContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -220,6 +230,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -735,7 +750,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.Transaction();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.Transaction();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -781,6 +806,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -1621,7 +1651,17 @@ export const proto = $root.proto = (() => {
                     long = 0;
                 if (long > $Reader.recursionLimit)
                     throw Error("maximum nesting depth exceeded");
-                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.Transaction.KDAFee();
+                let end, message;
+                if (length === undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = new $root.proto.Transaction.KDAFee();
                 while (reader.pos < end) {
                     let tag = reader.uint32();
                     if (tag === error)
@@ -1639,6 +1679,11 @@ export const proto = $root.proto = (() => {
                         reader.skipType(tag & 7, long);
                         break;
                     }
+                }
+                if (length !== undefined) {
+                    if (reader.pos !== end)
+                        throw RangeError("index out of range");
+                    reader.len = length;
                 }
                 return message;
             };
@@ -1979,7 +2024,17 @@ export const proto = $root.proto = (() => {
                     long = 0;
                 if (long > $Reader.recursionLimit)
                     throw Error("maximum nesting depth exceeded");
-                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.Transaction.Raw();
+                let end, message;
+                if (length === undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = new $root.proto.Transaction.Raw();
                 while (reader.pos < end) {
                     let tag = reader.uint32();
                     if (tag === error)
@@ -2033,6 +2088,11 @@ export const proto = $root.proto = (() => {
                         reader.skipType(tag & 7, long);
                         break;
                     }
+                }
+                if (length !== undefined) {
+                    if (reader.pos !== end)
+                        throw RangeError("index out of range");
+                    reader.len = length;
                 }
                 return message;
             };
@@ -2378,7 +2438,17 @@ export const proto = $root.proto = (() => {
                     long = 0;
                 if (long > $Reader.recursionLimit)
                     throw Error("maximum nesting depth exceeded");
-                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.Transaction.Receipt();
+                let end, message;
+                if (length === undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = new $root.proto.Transaction.Receipt();
                 while (reader.pos < end) {
                     let tag = reader.uint32();
                     if (tag === error)
@@ -2394,6 +2464,11 @@ export const proto = $root.proto = (() => {
                         reader.skipType(tag & 7, long);
                         break;
                     }
+                }
+                if (length !== undefined) {
+                    if (reader.pos !== end)
+                        throw RangeError("index out of range");
+                    reader.len = length;
                 }
                 return message;
             };
@@ -2675,7 +2750,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.TransferContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.TransferContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -2705,6 +2790,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -3131,7 +3221,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.CreateAssetContract(), key, value;
+            let end, message, key, value;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.CreateAssetContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -3161,6 +3261,9 @@ export const proto = $root.proto = (() => {
                         if (message.URIs === $util.emptyObject)
                             message.URIs = {};
                         let end2 = reader.uint32() + reader.pos;
+                        if (end2 > reader.len)
+                            throw RangeError("index out of range");
+                        reader.len = end2;
                         key = "";
                         value = "";
                         while (reader.pos < end2) {
@@ -3177,6 +3280,9 @@ export const proto = $root.proto = (() => {
                                 break;
                             }
                         }
+                        if (reader.pos !== end2)
+                            throw RangeError("index out of range");
+                        reader.len = end;
                         if (key === "__proto__")
                             $util.makeProp(message.URIs, key);
                         message.URIs[key] = value;
@@ -3224,6 +3330,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -3762,7 +3873,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.PropertiesInfo();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.PropertiesInfo();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -3804,6 +3925,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -4107,7 +4233,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.AttributesInfo();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.AttributesInfo();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -4133,6 +4269,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -4415,7 +4556,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.StakingInfo();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.StakingInfo();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -4445,6 +4596,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -4768,7 +4924,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.RolesInfo();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.RolesInfo();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -4798,6 +4964,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -5142,7 +5313,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.RoyaltiesInfo(), key, value;
+            let end, message, key, value;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.RoyaltiesInfo();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -5174,6 +5355,9 @@ export const proto = $root.proto = (() => {
                         if (message.SplitRoyalties === $util.emptyObject)
                             message.SplitRoyalties = {};
                         let end2 = reader.uint32() + reader.pos;
+                        if (end2 > reader.len)
+                            throw RangeError("index out of range");
+                        reader.len = end2;
                         key = "";
                         value = null;
                         while (reader.pos < end2) {
@@ -5190,6 +5374,9 @@ export const proto = $root.proto = (() => {
                                 break;
                             }
                         }
+                        if (reader.pos !== end2)
+                            throw RangeError("index out of range");
+                        reader.len = end;
                         if (key === "__proto__")
                             $util.makeProp(message.SplitRoyalties, key);
                         message.SplitRoyalties[key] = value;
@@ -5207,6 +5394,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -5584,7 +5776,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.RoyaltySplitInfo();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.RoyaltySplitInfo();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -5618,6 +5820,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -5885,7 +6092,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.RoyaltyInfo();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.RoyaltyInfo();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -5903,6 +6120,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -6138,7 +6360,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.FreezeContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.FreezeContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -6156,6 +6388,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -6398,7 +6635,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.UnfreezeContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.UnfreezeContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -6416,6 +6663,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -6667,7 +6919,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.DelegateContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.DelegateContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -6685,6 +6947,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -6925,7 +7192,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.UndelegateContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.UndelegateContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -6939,6 +7216,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -7196,7 +7478,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.WithdrawContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.WithdrawContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -7222,6 +7514,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -7522,7 +7819,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.ClaimContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.ClaimContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -7540,6 +7847,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -7837,7 +8149,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.VoteContract();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.VoteContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -7859,6 +8181,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -8150,7 +8477,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.CallValue();
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.CallValue();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -8172,6 +8509,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -8430,7 +8772,17 @@ export const proto = $root.proto = (() => {
                 long = 0;
             if (long > $Reader.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
-            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.proto.SmartContract(), key, value;
+            let end, message, key, value;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.proto.SmartContract();
             while (reader.pos < end) {
                 let tag = reader.uint32();
                 if (tag === error)
@@ -8448,6 +8800,9 @@ export const proto = $root.proto = (() => {
                         if (message.CallValue === $util.emptyObject)
                             message.CallValue = {};
                         let end2 = reader.uint32() + reader.pos;
+                        if (end2 > reader.len)
+                            throw RangeError("index out of range");
+                        reader.len = end2;
                         key = "";
                         value = null;
                         while (reader.pos < end2) {
@@ -8464,6 +8819,9 @@ export const proto = $root.proto = (() => {
                                 break;
                             }
                         }
+                        if (reader.pos !== end2)
+                            throw RangeError("index out of range");
+                        reader.len = end;
                         if (key === "__proto__")
                             $util.makeProp(message.CallValue, key);
                         message.CallValue[key] = value;
@@ -8473,6 +8831,11 @@ export const proto = $root.proto = (() => {
                     reader.skipType(tag & 7, long);
                     break;
                 }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
             }
             return message;
         };
@@ -8802,7 +9165,17 @@ export const google = $root.google = (() => {
                     long = 0;
                 if (long > $Reader.recursionLimit)
                     throw Error("maximum nesting depth exceeded");
-                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.google.protobuf.Any();
+                let end, message;
+                if (length === undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = new $root.google.protobuf.Any();
                 while (reader.pos < end) {
                     let tag = reader.uint32();
                     if (tag === error)
@@ -8820,6 +9193,11 @@ export const google = $root.google = (() => {
                         reader.skipType(tag & 7, long);
                         break;
                     }
+                }
+                if (length !== undefined) {
+                    if (reader.pos !== end)
+                        throw RangeError("index out of range");
+                    reader.len = length;
                 }
                 return message;
             };
