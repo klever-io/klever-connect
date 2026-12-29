@@ -10,10 +10,58 @@ import type { Transaction } from '@klever/connect-transactions'
 import { TransactionBuilder } from '@klever/connect-transactions'
 import { verifySignature, SignatureImpl } from '@klever/connect-crypto'
 import type { Signature } from '@klever/connect-crypto'
-import { hexDecode } from '@klever/connect-encoding'
+import { hexDecode, base64Decode, base64Encode } from '@klever/connect-encoding'
 
-import type { Wallet, WalletEvent, WalletEventHandler } from '../types'
+import type { Wallet, WalletEvent, WalletEventHandler, WalletTransactionOptions } from '../types'
 import type { TransactionHash } from '@klever/connect-core'
+
+let warnedLegacyCallData = false
+
+/**
+ * Call data passed the way extension mode read it before `txData` existed:
+ * `function` and `args` on a smart contract, sent as one entry
+ * `function@args`, or `data` (base64 entries) on any other contract. Returns
+ * the contract without those fields and the data as `txData`, or undefined
+ * when the contract carries none. An empty `data` counts as none.
+ *
+ * `data` is always read as base64: most plain text is refused, but text that is
+ * also valid base64, such as `memo`, is sent as the bytes it decodes to.
+ *
+ * @deprecated Pass `txData` to `sendTransaction()`. Removed in the next major.
+ */
+function legacyCallData(
+  contract: ContractRequestData,
+): { contract: ContractRequestData; txData: string[] } | undefined {
+  const fields = contract as ContractRequestData & {
+    function?: unknown
+    args?: unknown
+    data?: unknown
+  }
+  let txData: string[]
+  let rest: object
+  if (contract.contractType === 63) {
+    const { function: name, args, ...others } = fields
+    if (name === undefined) return undefined
+    if (typeof name !== 'string' || (args !== undefined && !Array.isArray(args))) {
+      throw new WalletError('function must be a string and args an array')
+    }
+    const call = Array.isArray(args) && args.length > 0 ? `${name}@${args.join('@')}` : name
+    txData = [base64Encode(new TextEncoder().encode(call))]
+    rest = others
+  } else {
+    const { data, ...others } = fields
+    if (!data) return undefined
+    txData = (Array.isArray(data) ? data : [data]) as string[]
+    rest = others
+  }
+  if (!warnedLegacyCallData) {
+    warnedLegacyCallData = true
+    console.warn(
+      'Passing function/args or data on the contract to sendTransaction() is deprecated; pass txData instead',
+    )
+  }
+  return { contract: rest as ContractRequestData, txData }
+}
 
 /**
  * Abstract base wallet implementation providing common functionality
@@ -197,7 +245,6 @@ export abstract class BaseWallet implements Wallet {
   /**
    * Broadcast a single signed transaction to the network
    * Default implementation uses the provider's sendRawTransaction method
-   * Can be overridden by child classes for custom behavior (e.g., extension broadcasting)
    */
   async broadcastTransaction(tx: Transaction): Promise<TransactionHash> {
     if (!this._connected) {
@@ -214,7 +261,6 @@ export abstract class BaseWallet implements Wallet {
   /**
    * Broadcast multiple signed transactions to the network in a single batch
    * Default implementation uses the provider's sendRawTransactions method
-   * Can be overridden by child classes for custom behavior (e.g., extension broadcasting)
    */
   async broadcastTransactions(txs: Transaction[]): Promise<TransactionHash[]> {
     if (!this._connected) {
@@ -232,34 +278,107 @@ export abstract class BaseWallet implements Wallet {
   }
 
   /**
-   * Send a transaction with any contract type
-   * Builds, signs, and broadcasts the transaction
-   * Can be overridden by child classes (e.g., BrowserWallet uses extension)
+   * Build an unsigned transaction through the provider, the same way in every wallet
+   * and mode. The node fills in the nonce (unless given), fees, chain ID and version.
+   *
+   * @param contracts - Contract requests, each with its contractType
+   * @param txData - Transaction data, each entry base64-encoded, as the node reads it,
+   *   e.g. `base64Encode(new TextEncoder().encode('func@hexArg'))`. Entries reach the
+   *   node as these exact bytes. A smart contract invoke needs its call data here.
+   * @param options - Nonce, KDA fee asset ID and permission ID
+   * @returns Unsigned transaction ready to be signed
+   * @throws {WalletError} If the wallet is not connected, a txData entry is not base64,
+   *   an invoke has no call data, or the build fails
    */
-  async sendTransaction(contract: ContractRequestData): Promise<TransactionSubmitResult> {
+  async buildTransaction(
+    contracts: ContractRequestData[],
+    txData?: string[],
+    options?: WalletTransactionOptions,
+  ): Promise<Transaction> {
     if (!this._connected) {
       throw new WalletError('Wallet not connected')
     }
 
     try {
-      // Build transaction using TransactionBuilder
       const builder = new TransactionBuilder(this._provider)
-      builder.addContract(contract).sender(this._address)
+      for (const contract of contracts) {
+        builder.addContract(contract)
+      }
+      builder.sender(this._address)
 
-      const unsignedTx = await builder.build()
+      if (options?.nonce !== undefined) builder.nonce(options.nonce)
+      if (options?.permissionId !== undefined) builder.permissionId(options.permissionId)
+      // 'KLV', in any case, pays in KLV: the builder refuses it as a KDA fee, and the
+      // node would look 'klv' up as an asset
+      if (options?.kdaFee && options.kdaFee.toUpperCase() !== 'KLV') {
+        builder.kdaFee({ kda: options.kdaFee })
+      }
 
-      // Sign transaction
+      const data = txData?.map((entry, i) => {
+        try {
+          return base64Decode(entry)
+        } catch {
+          throw new WalletError(`txData[${i}] must be base64`)
+        }
+      })
+      // The node builds an invoke without a function name, and the call then fails
+      // on chain with its fees spent
+      const invoke = contracts.some(
+        (c) => c.contractType === 63 && (c as { scType?: unknown }).scType === 0,
+      )
+      if (invoke && !data?.[0]?.length) {
+        throw new WalletError('A smart contract invoke needs its call data in txData')
+      }
+      // An empty list sends no data, as leaving txData out does
+      if (data?.length) builder.data(data)
+
+      return await builder.build()
+    } catch (error) {
+      throw new WalletError(
+        `Failed to build transaction: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      )
+    }
+  }
+
+  /**
+   * Send a transaction with any contract type: builds it with `buildTransaction()`,
+   * signs it with `signTransaction()` and broadcasts it with `broadcastTransaction()`
+   *
+   * @param contract - Contract request with its contractType
+   * @param txData - Transaction data, as `buildTransaction()` takes it
+   * @param options - Nonce, KDA fee asset ID and permission ID
+   * @throws {WalletError} What the build or the signing threw, as it is; any other
+   *   error, such as a failed broadcast, as "Failed to send transaction: …"
+   */
+  async sendTransaction(
+    contract: ContractRequestData,
+    txData?: string[],
+    options?: WalletTransactionOptions,
+  ): Promise<TransactionSubmitResult> {
+    if (!this._connected) {
+      throw new WalletError('Wallet not connected')
+    }
+
+    try {
+      const legacy = legacyCallData(contract)
+      if (legacy && txData) {
+        throw new WalletError('Pass the call data in txData or on the contract, not both')
+      }
+      const unsignedTx = await this.buildTransaction(
+        [legacy?.contract ?? contract],
+        txData ?? legacy?.txData,
+        options,
+      )
       const signedTx = await this.signTransaction(unsignedTx)
-
-      // Broadcast transaction
       const hash = await this.broadcastTransaction(signedTx)
 
-      // Return standardized result
       return {
         hash,
         status: 'pending',
       }
     } catch (error) {
+      // Already says which step failed
+      if (error instanceof WalletError) throw error
       throw new WalletError(
         `Failed to send transaction: ${error instanceof Error ? error.message : 'Unknown error'}`,
       )
@@ -271,33 +390,7 @@ export abstract class BaseWallet implements Wallet {
    * Convenience method that uses sendTransaction internally
    */
   async transfer(params: TransferRequest): Promise<TransactionSubmitResult> {
-    if (!this._connected) {
-      throw new WalletError('Wallet not connected')
-    }
-
-    try {
-      // Build transaction using TransactionBuilder
-      const builder = new TransactionBuilder(this._provider)
-      builder.transfer(params).sender(this._address)
-
-      const unsignedTx = await builder.build()
-
-      // Sign transaction
-      const signedTx = await this.signTransaction(unsignedTx)
-
-      // Broadcast transaction
-      const hash = await this.broadcastTransaction(signedTx)
-
-      // Return standardized result
-      return {
-        hash,
-        status: 'pending',
-      }
-    } catch (error) {
-      throw new WalletError(
-        `Failed to transfer: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      )
-    }
+    return this.sendTransaction({ contractType: 0, ...params })
   }
 
   /**

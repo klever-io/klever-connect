@@ -96,22 +96,24 @@ Complete staking workflow hook with freeze, unfreeze, delegate, claim, and withd
 6. **Withdraw** - Withdraw after cooldown
 
 ```tsx
-import { useStaking } from '@klever/connect-react'
+import { useKlever, useStaking } from '@klever/connect-react'
 import { parseReceipt } from '@klever/connect-provider'
 import { KLV_ASSET_ID } from '@klever/connect-core'
 import { useState } from 'react'
 
 function StakingComponent() {
+  const { provider } = useKlever()
   const [bucketId, setBucketId] = useState<string>('')
   const { freeze, unfreeze, delegate, claim, withdraw, isLoading, error } = useStaking()
 
   const handleFreeze = async () => {
-    // Returns TransactionSubmitResult with hash, status, transaction, and wait()
+    // Resolves once the transaction is broadcast, with its hash
     const result = await freeze(100000, KLV_ASSET_ID)
     console.log('Transaction submitted:', result.hash)
 
     // Wait for confirmation and parse receipt
-    const receipt = await result.wait()
+    const receipt = await provider.waitForTransaction(result.hash)
+    if (!receipt) throw new Error('Transaction was not confirmed in time')
 
     // Type-safe parsing using parseReceipt utility
     const { bucketId, amount, kda } = parseReceipt.freeze(receipt)
@@ -163,30 +165,34 @@ function StakingComponent() {
 
 ### Parsing Transaction Receipts
 
-All transaction methods return `TransactionSubmitResult` with a `wait()` method. Use the `parseReceipt` utility from `@klever/connect-provider` for type-safe parsing:
+All transaction methods resolve once the transaction is broadcast, with its `hash`. Wait for the confirmation with `provider.waitForTransaction()`, with `provider` from `useKlever()`: it resolves `null` when it times out, so check for that before parsing. Then use the `parseReceipt` utility from `@klever/connect-provider` for type-safe parsing:
 
 ```tsx
 import { parseReceipt } from '@klever/connect-provider'
 
 // Parse freeze receipt to get bucketId
 const result = await freeze(100000, 'KLV')
-const receipt = await result.wait()
+const receipt = await provider.waitForTransaction(result.hash)
+if (!receipt) throw new Error('Transaction was not confirmed in time')
 const { bucketId, amount, kda } = parseReceipt.freeze(receipt)
 
 // Parse claim receipt to get rewards
 const claimResult = await claim(0)
-const claimReceipt = await claimResult.wait()
+const claimReceipt = await provider.waitForTransaction(claimResult.hash)
+if (!claimReceipt) throw new Error('Transaction was not confirmed in time')
 const { rewards, totalClaimed, claimType } = parseReceipt.claim(claimReceipt)
 console.log(`Claimed ${totalClaimed} in ${rewards.length} assets`)
 
 // Parse delegate receipt
 const delegateResult = await delegate('klv1validator...', bucketId)
-const delegateReceipt = await delegateResult.wait()
+const delegateReceipt = await provider.waitForTransaction(delegateResult.hash)
+if (!delegateReceipt) throw new Error('Transaction was not confirmed in time')
 const { validator, bucketId: delegatedBucket } = parseReceipt.delegate(delegateReceipt)
 
 // Handle multiple transfers in one transaction
 const transferResult = await sendTransaction(multiTransferContract)
-const transferReceipt = await transferResult.wait()
+const transferReceipt = await provider.waitForTransaction(transferResult.hash)
+if (!transferReceipt) throw new Error('Transaction was not confirmed in time')
 const { sender, receiver, amount, kda, transfers } = parseReceipt.transfer(transferReceipt)
 console.log(`Primary transfer: ${sender} → ${receiver}: ${amount} ${kda}`)
 if (transfers) {
@@ -333,10 +339,11 @@ function WalletButton() {
 Core hook for sending any type of transaction with full lifecycle control.
 
 ```tsx
-import { useTransaction } from '@klever/connect-react'
+import { useKlever, useTransaction } from '@klever/connect-react'
 import { parseKLV, parseUnits, TXType } from '@klever/connect-core'
 
 function TransactionDemo() {
+  const { provider } = useKlever()
   const { sendTransaction, sendKLV, sendKDA, isLoading, error, data, reset } = useTransaction({
     onSuccess: (receipt) => {
       console.log('Transaction successful:', receipt.hash)
@@ -352,8 +359,9 @@ function TransactionDemo() {
     console.log('Transaction hash:', result.hash)
 
     // Wait for confirmation
-    const receipt = await result.wait()
-    console.log('Confirmed in block:', receipt.blockNumber)
+    const receipt = await provider.waitForTransaction(result.hash)
+    if (!receipt) throw new Error('Transaction was not confirmed in time')
+    console.log('Confirmed in block:', receipt.blockNum)
   }
 
   // Send KDA tokens
@@ -397,6 +405,8 @@ function TransactionDemo() {
 ```
 
 **Important:** Amounts must be in smallest units. Use `parseKLV()` or `parseUnits()` for human-readable amounts.
+
+`sendTransaction(contract, txData?, options?)` passes `txData` (base64 entries, such as a smart contract call) and `options` (`nonce`, `kdaFee`, `permissionId`) on to the wallet.
 
 ### `useTransfer()`
 
@@ -456,12 +466,13 @@ function TransferForm() {
 Freeze (stake) assets to create staking buckets.
 
 ```tsx
-import { useFreeze } from '@klever/connect-react'
+import { useKlever, useFreeze } from '@klever/connect-react'
 import { parseKLV, KLV_ASSET_ID } from '@klever/connect-core'
 import { parseReceipt } from '@klever/connect-provider'
 import { useState } from 'react'
 
 function FreezeComponent() {
+  const { provider } = useKlever()
   const [bucketId, setBucketId] = useState<string>('')
   const { freeze, isLoading, error } = useFreeze({
     onSuccess: async (receipt) => {
@@ -476,7 +487,8 @@ function FreezeComponent() {
     })
 
     // Wait for confirmation and get bucket ID
-    const receipt = await result.wait()
+    const receipt = await provider.waitForTransaction(result.hash)
+    if (!receipt) throw new Error('Transaction was not confirmed in time')
     const { bucketId } = parseReceipt.freeze(receipt)
     setBucketId(bucketId)
     console.log('Created bucket:', bucketId)
@@ -889,7 +901,7 @@ import { parseKLV, formatUnits } from '@klever/connect-core'
 import { useState } from 'react'
 
 function TokenTransfer() {
-  const { isConnected, address } = useKlever()
+  const { isConnected, address, provider } = useKlever()
   const { balance } = useBalance('KLV')
   const { transfer, isLoading, error, data, reset } = useTransfer()
 
@@ -907,8 +919,9 @@ function TokenTransfer() {
       })
 
       console.log('Transaction submitted:', result.hash)
-      const receipt = await result.wait()
-      console.log('Transaction confirmed:', receipt.blockNumber)
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
+      console.log('Transaction confirmed:', receipt.blockNum)
 
       // Clear form
       setRecipient('')
@@ -1037,7 +1050,7 @@ import { parseReceipt } from '@klever/connect-provider'
 import { useState } from 'react'
 
 function StakingDashboard() {
-  const { isConnected } = useKlever()
+  const { isConnected, provider } = useKlever()
   const { balance } = useBalance(KLV_ASSET_ID)
   const { freeze, unfreeze, delegate, claim, isLoading, error } = useStaking()
 
@@ -1050,7 +1063,8 @@ function StakingDashboard() {
       const result = await freeze(parseKLV(stakeAmount), KLV_ASSET_ID)
       console.log('Freeze submitted:', result.hash)
 
-      const receipt = await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       const { bucketId: newBucketId } = parseReceipt.freeze(receipt)
       setBucketId(newBucketId)
       alert(`Bucket created: ${newBucketId}`)
@@ -1067,7 +1081,8 @@ function StakingDashboard() {
 
     try {
       const result = await delegate(validatorAddress, bucketId)
-      const receipt = await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       alert('Successfully delegated to validator!')
     } catch (err) {
       console.error('Delegate failed:', err)
@@ -1077,7 +1092,8 @@ function StakingDashboard() {
   const handleClaim = async () => {
     try {
       const result = await claim(0) // 0 = Staking rewards
-      const receipt = await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       const { totalClaimed, rewards } = parseReceipt.claim(receipt)
       alert(`Claimed ${totalClaimed} in ${rewards.length} assets!`)
     } catch (err) {
@@ -1093,7 +1109,8 @@ function StakingDashboard() {
 
     try {
       const result = await unfreeze(KLV_ASSET_ID, bucketId)
-      const receipt = await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       const { availableAt } = parseReceipt.unfreeze(receipt)
       if (availableAt) {
         alert(`Cooldown started! Available at: ${new Date(availableAt).toLocaleString()}`)
@@ -1372,7 +1389,7 @@ import { useState } from 'react'
 type Step = 'freeze' | 'delegate' | 'claim' | 'unfreeze' | 'complete'
 
 function StakingWorkflow() {
-  const { isConnected } = useKlever()
+  const { isConnected, provider } = useKlever()
   const { balance, refetch } = useBalance(KLV_ASSET_ID)
   const { freeze, delegate, claim, unfreeze, isLoading } = useStaking()
 
@@ -1391,7 +1408,8 @@ function StakingWorkflow() {
       const result = await freeze(parseKLV('1000'), KLV_ASSET_ID)
       addLog(`Transaction submitted: ${result.hash}`)
 
-      const receipt = await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       const { bucketId: newBucketId } = parseReceipt.freeze(receipt)
       setBucketId(newBucketId)
 
@@ -1410,7 +1428,8 @@ function StakingWorkflow() {
       const result = await delegate(validatorAddress, bucketId)
       addLog(`Transaction submitted: ${result.hash}`)
 
-      await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       addLog('Successfully delegated to validator!')
       addLog('You can now claim rewards. Moving to claim step.')
       setCurrentStep('claim')
@@ -1425,7 +1444,8 @@ function StakingWorkflow() {
       const result = await claim(0)
       addLog(`Transaction submitted: ${result.hash}`)
 
-      const receipt = await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       const { totalClaimed, rewards } = parseReceipt.claim(receipt)
       addLog(`Claimed ${totalClaimed} in ${rewards.length} assets!`)
       addLog('Rewards claimed! You can unfreeze now.')
@@ -1442,7 +1462,8 @@ function StakingWorkflow() {
       const result = await unfreeze(KLV_ASSET_ID, bucketId)
       addLog(`Transaction submitted: ${result.hash}`)
 
-      const receipt = await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
       const { availableAt } = parseReceipt.unfreeze(receipt)
 
       if (availableAt) {
@@ -1689,7 +1710,7 @@ import { useTransaction, useKlever } from '@klever/connect-react'
 import { useState } from 'react'
 
 function LoadingStates() {
-  const { isConnected, isConnecting } = useKlever()
+  const { isConnected, isConnecting, provider } = useKlever()
   const { sendKLV, isLoading } = useTransaction()
   const [txStatus, setTxStatus] = useState<'idle' | 'signing' | 'broadcasting' | 'confirming'>(
     'idle',
@@ -1704,7 +1725,8 @@ function LoadingStates() {
       // Transaction is now broadcasting
 
       setTxStatus('confirming')
-      await result.wait()
+      const receipt = await provider.waitForTransaction(result.hash)
+      if (!receipt) throw new Error('Transaction was not confirmed in time')
 
       setTxStatus('idle')
     } catch (err) {
@@ -2048,7 +2070,7 @@ function ConnectionDebug() {
 
 **Solutions:**
 
-1. Always await `result.wait()` for confirmation
+1. Always await `provider.waitForTransaction(result.hash)`, then check the transaction's `status`: it can still fail on chain
 2. Use transaction monitor for real-time status
 3. Check transaction on blockchain explorer
 4. Ensure wallet has sufficient balance
@@ -2065,11 +2087,7 @@ function DebugTransaction() {
       console.log('Transaction submitted:', result.hash)
 
       console.log('Waiting for confirmation...')
-      const receipt = await result.wait()
-      console.log('Confirmed:', receipt)
-
-      // Verify on chain
-      const tx = await provider.getTransaction(result.hash)
+      const tx = await provider.waitForTransaction(result.hash) // null when it times out
       console.log('On-chain status:', tx?.status)
     } catch (err) {
       console.error('Transaction error:', err)

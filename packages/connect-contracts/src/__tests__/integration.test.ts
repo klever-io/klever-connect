@@ -382,6 +382,27 @@ describe('Integration Tests - Dice Contract', () => {
       const address = ContractFactory.getDeployedAddress(mockReceipt)
       expect(address).toBe(MOCK_CONTRACT_ADDRESS)
     })
+
+    it('should read the deploy owner from the contract parameter when the receipt has none', () => {
+      const parsed = parseReceipt.deploy({
+        hash: 'mock-deploy-hash',
+        status: 'success',
+        contract: [{ parameter: { owner: MOCK_USER_ADDRESS } }],
+        receipts: [{ type: 21, address: MOCK_CONTRACT_ADDRESS }],
+      })
+
+      expect(parsed.owner).toBe(MOCK_USER_ADDRESS)
+    })
+
+    it('should read the called contract from parameter.scAddress when address is missing', () => {
+      const parsed = parseReceipt.call({
+        hash: 'mock-call-hash',
+        status: 'success',
+        contract: [{ parameter: { scAddress: MOCK_CONTRACT_ADDRESS } }],
+      })
+
+      expect(parsed.contractAddress).toBe(MOCK_CONTRACT_ADDRESS)
+    })
   })
 
   describe('ContractFactory', () => {

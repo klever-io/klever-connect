@@ -810,11 +810,14 @@ Base class for all wallet implementations. Do not instantiate directly.
 - `getNonce(): Promise<number>` - Get current nonce
 - `broadcastTransaction(tx: Transaction): Promise<TransactionHash>` - Broadcast single transaction
 - `broadcastTransactions(txs: Transaction[]): Promise<TransactionHash[]>` - Broadcast multiple transactions
-- `sendTransaction(contract: ContractRequestData): Promise<TransactionSubmitResult>` - Build, sign, and broadcast
+- `buildTransaction(contracts: ContractRequestData[], txData?: string[], options?: WalletTransactionOptions): Promise<Transaction>` - Build unsigned transaction through the provider
+- `sendTransaction(contract: ContractRequestData, txData?: string[], options?: WalletTransactionOptions): Promise<TransactionSubmitResult>` - Build, sign, and broadcast
 - `transfer(params: TransferRequest): Promise<TransactionSubmitResult>` - Transfer tokens
 - `on(event: WalletEvent, handler: WalletEventHandler): void` - Register event listener
 - `off(event: WalletEvent, handler: WalletEventHandler): void` - Remove event listener
 - `removeAllListeners(event?: WalletEvent): void` - Remove all listeners
+
+`txData` is the transaction's data, each entry base64-encoded, such as a smart contract call: `base64Encode(new TextEncoder().encode('function@hexArg'))`. A smart contract invoke needs it. `WalletTransactionOptions` is `{ nonce?: number; kdaFee?: string; permissionId?: number }`, with `kdaFee` the ID of the asset to pay the fees in.
 
 ### NodeWallet
 
@@ -871,8 +874,7 @@ new BrowserWallet(provider: IProvider, config?: WalletConfig)
 
 **Additional Methods (Extension Mode):**
 
-- `buildTransaction(contracts: ContractRequestData[], txData?: string[], options?: { nonce?: number; kdaFee?: string }): Promise<Transaction>` - Build unsigned transaction
-- `buildTransfer(to: string, amount: string | number, token?: string): Promise<Transaction>` - Build and sign transfer
+- `buildTransfer(to: string, amount: string | number, token?: string): Promise<Transaction>` - Build and sign transfer. **Deprecated:** use `buildTransaction()` and `signTransaction()`
 - `getExtensionProvider(): NetworkURI` - Get extension's provider config
 - `updateProvider(provider: NetworkURI): void` - Update extension's provider
 - `createAccount(): Promise<{ privateKey: string; address: string }>` - Create new account in extension

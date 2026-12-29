@@ -1,5 +1,22 @@
 # @klever/connect
 
+## 0.1.11
+
+### Patch Changes
+
+- Updated dependencies [2abb252]
+- Updated dependencies [250d265]
+- Updated dependencies [db10237]
+- Updated dependencies [771cbc6]
+- Updated dependencies [db10237]
+  - @klever/connect-wallet@0.3.0
+  - @klever/connect-transactions@0.3.0
+  - @klever/connect-encoding@0.2.1
+  - @klever/connect-contracts@0.3.0
+  - @klever/connect-core@0.2.0
+  - @klever/connect-crypto@0.2.2
+  - @klever/connect-provider@0.3.1
+
 ## 0.1.10
 
 ### Patch Changes

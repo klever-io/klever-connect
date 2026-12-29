@@ -13,6 +13,7 @@ import type {
   ClaimRequest,
 } from '@klever/connect-provider'
 import { TransactionBuilder } from '@klever/connect-transactions'
+import type { WalletTransactionOptions } from '@klever/connect-wallet'
 import { useState, useCallback } from 'react'
 
 import { useKlever } from '../context'
@@ -31,8 +32,12 @@ export interface TransactionCallbacks {
  * Return type for useTransaction hook
  */
 export interface UseTransactionReturn {
-  /** Send any transaction type using ContractRequestData */
-  sendTransaction: (contract: ContractRequestData) => Promise<TransactionSubmitResult>
+  /** Send any transaction type using ContractRequestData, with optional base64 txData and options */
+  sendTransaction: (
+    contract: ContractRequestData,
+    txData?: string[],
+    options?: WalletTransactionOptions,
+  ) => Promise<TransactionSubmitResult>
   /** Convenience method to send KLV tokens */
   sendKLV: (to: string, amount: AmountLike) => Promise<TransactionSubmitResult>
   /** Convenience method to send KDA tokens */
@@ -85,10 +90,11 @@ export interface UseTransactionReturn {
  *
  * @example Custom transaction with contract data
  * ```tsx
- * import { useTransaction } from '@klever/connect-react'
+ * import { useKlever, useTransaction } from '@klever/connect-react'
  * import { TXType } from '@klever/connect-core'
  *
  * function CustomTransaction() {
+ *   const { provider } = useKlever()
  *   const { sendTransaction, isLoading } = useTransaction()
  *
  *   const handleCustomTx = async () => {
@@ -99,9 +105,9 @@ export interface UseTransactionReturn {
  *       kda: 'KDA-TOKEN-ID'
  *     })
  *
- *     // Wait for confirmation
- *     const receipt = await result.wait()
- *     console.log('Confirmed in block:', receipt.blockNumber)
+ *     // Wait for confirmation; null when it times out
+ *     const confirmed = await provider.waitForTransaction(result.hash)
+ *     console.log('Confirmed in block:', confirmed?.blockNum)
  *   }
  *
  *   return (
@@ -150,10 +156,11 @@ export interface UseTransactionReturn {
  * **Transaction Flow:**
  * 1. User calls `sendTransaction`, `sendKLV`, or `sendKDA`
  * 2. Hook checks for connected wallet
- * 3. If BrowserWallet: Extension handles transaction building and signing
- * 4. If local wallet: Uses TransactionBuilder to build and sign locally
+ * 3. The wallet builds the transaction through the provider and signs it (the extension
+ *    signs in extension mode)
+ * 4. A wallet without sendTransaction() is built for here with TransactionBuilder
  * 5. Transaction is broadcast to the network
- * 6. Receipt is returned with hash and wait() method
+ * 6. The result is returned with the hash; wait with `provider.waitForTransaction(hash)`
  *
  * **State Management:**
  * - `isLoading`: Set to true during transaction, false after completion/error
@@ -185,7 +192,11 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
   const [data, setData] = useState<TransactionReceipt | null>(null)
 
   const sendTransaction = useCallback(
-    async (contract: ContractRequestData): Promise<TransactionSubmitResult> => {
+    async (
+      contract: ContractRequestData,
+      txData?: string[],
+      txOptions?: WalletTransactionOptions,
+    ): Promise<TransactionSubmitResult> => {
       if (!wallet) {
         const err = new Error('Wallet not connected')
         setError(err)
@@ -199,11 +210,15 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
       try {
         let result: TransactionSubmitResult
 
-        // Check if wallet supports sendTransaction (BrowserWallet with extension)
+        // Every SDK wallet has sendTransaction(); the fallback is for other Wallet implementations
         if (wallet.sendTransaction) {
-          // Use extension to build and send transaction - it handles field mapping internally
-          result = await wallet.sendTransaction(contract)
+          result = await wallet.sendTransaction(contract, txData, txOptions)
         } else {
+          if (txData || txOptions) {
+            throw new Error(
+              'This wallet has no sendTransaction(), so txData and options cannot be sent',
+            )
+          }
           // Fallback to local transaction building using TransactionBuilder
           const builder = new TransactionBuilder(provider)
 
@@ -261,7 +276,7 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
         contractType: TXType.Transfer,
         receiver: to,
         amount: amount,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -275,7 +290,7 @@ export function useTransaction(options?: TransactionCallbacks): UseTransactionRe
         receiver: to,
         amount: amount,
         kda: kdaId,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -392,7 +407,7 @@ export function useTransfer(options?: TransactionCallbacks): UseTransferReturn {
       return sendTransaction({
         contractType: TXType.Transfer,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -427,28 +442,24 @@ export interface UseFreezeReturn {
  *
  * @example Freeze KLV tokens
  * ```tsx
- * import { useFreeze } from '@klever/connect-react'
+ * import { useKlever, useFreeze } from '@klever/connect-react'
  * import { parseKLV } from '@klever/connect-core'
+ * import { parseReceipt } from '@klever/connect-provider'
  *
  * function StakeButton() {
- *   const { freeze, isLoading, data } = useFreeze({
- *     onSuccess: async (receipt) => {
- *       console.log('Freeze successful!', receipt.hash)
- *       // Wait for transaction to get bucket ID
- *       const result = await receipt.wait?.()
- *       const bucketId = result?.receipts?.[0]?.bucketId
- *       console.log('Bucket created:', bucketId)
- *     }
- *   })
+ *   const { provider } = useKlever()
+ *   const { freeze, isLoading } = useFreeze()
  *
  *   const handleStake = async () => {
  *     const result = await freeze({
  *       amount: parseKLV('100'),
  *       kda: 'KLV'
  *     })
- *     // Can also get bucket ID from result
- *     const receipt = await result.wait()
- *     const bucketId = receipt.receipts?.[0]?.bucketId
+ *     // The bucket ID is in the confirmed transaction; null when it times out
+ *     const receipt = await provider.waitForTransaction(result.hash)
+ *     if (!receipt) throw new Error('Transaction was not confirmed in time')
+ *     const { bucketId } = parseReceipt.freeze(receipt)
+ *     console.log('Bucket created:', bucketId)
  *   }
  *
  *   return (
@@ -501,7 +512,7 @@ export function useFreeze(options?: TransactionCallbacks): UseFreezeReturn {
       return sendTransaction({
         contractType: TXType.Freeze,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -603,7 +614,7 @@ export function useUnfreeze(options?: TransactionCallbacks): UseUnfreezeReturn {
       return sendTransaction({
         contractType: TXType.Unfreeze,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )
@@ -715,7 +726,7 @@ export function useClaim(options?: TransactionCallbacks): UseClaimReturn {
       return sendTransaction({
         contractType: TXType.Claim,
         ...params,
-      } as ContractRequestData)
+      })
     },
     [sendTransaction],
   )

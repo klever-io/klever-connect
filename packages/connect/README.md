@@ -29,28 +29,29 @@ pnpm add @klever/connect
 Get started with a simple transfer in just a few lines:
 
 ```typescript
-import { KleverProvider, Wallet, parseKLV, NETWORKS } from '@klever/connect'
+import { KleverProvider, Wallet, parseKLV } from '@klever/connect'
 
 // 1. Connect to the network
-const provider = new KleverProvider({ network: NETWORKS.testnet })
+const provider = new KleverProvider('testnet')
 
 // 2. Create a wallet
-const wallet = new Wallet(privateKey, provider)
+const wallet = new Wallet(provider, privateKey)
+await wallet.connect()
 
 // 3. Send KLV
-const tx = await wallet.sendTransaction({
-  to: 'klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5',
-  value: parseKLV('100'),
+const { hash } = await wallet.transfer({
+  receiver: 'klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5',
+  amount: parseKLV('100'),
 })
 
-// 4. Wait for confirmation
-const receipt = await tx.wait()
-console.log(`Transaction confirmed: ${receipt.hash}`)
+// 4. Wait for confirmation: null when it times out
+const tx = await provider.waitForTransaction(hash)
+console.log(`Transaction ${hash}: ${tx?.status ?? 'not confirmed in time'}`)
 ```
 
 ## What's Included
 
-The `@klever/connect` package is a **meta-package** that re-exports all functionality from the SDK's modular sub-packages. Think of it as your one-stop-shop for everything Klever blockchain.
+The `@klever/connect` package is a **meta-package** that re-exports the main functionality of the SDK's modular sub-packages. Think of it as your one-stop-shop for everything Klever blockchain.
 
 ### Core Packages
 
@@ -62,11 +63,11 @@ The `@klever/connect` package is a **meta-package** that re-exports all function
 import {
   parseKLV,
   formatKLV,
-  KleverAddress,
-  TransactionHash,
+  createKleverAddress,
   KleverError,
   createLogger,
 } from '@klever/connect'
+import type { KleverAddress, TransactionHash } from '@klever/connect'
 ```
 
 **Use cases:**
@@ -84,9 +85,10 @@ import {
 **Network layer** - Blockchain communication and data fetching
 
 ```typescript
-import { KleverProvider, NETWORKS, createCustomNetwork } from '@klever/connect'
+import { KleverProvider, createKleverAddress } from '@klever/connect'
 
-const provider = new KleverProvider({ network: NETWORKS.mainnet })
+const provider = new KleverProvider('mainnet')
+const address = createKleverAddress('klv1...')
 const balance = await provider.getBalance(address)
 const account = await provider.getAccount(address)
 ```
@@ -103,7 +105,7 @@ const account = await provider.getAccount(address)
 
 #### [@klever/connect-transactions](../connect-transactions/README.md)
 
-**Transaction layer** - Offline transaction building
+**Transaction layer** - Transaction building, with the node or offline
 
 ```typescript
 import { TransactionBuilder, parseKLV } from '@klever/connect'
@@ -134,13 +136,16 @@ const tx = await TransactionBuilder.create(provider)
 import { Wallet, BrowserWallet, createWallet } from '@klever/connect'
 
 // Node.js environment
-const wallet = new Wallet(privateKey, provider)
+const wallet = new Wallet(provider, privateKey)
 
-// Browser environment
+// Browser environment, with the Klever extension
 const browserWallet = new BrowserWallet(provider)
 
 // Auto-detect environment
-const autoWallet = createWallet(privateKey, provider)
+const autoWallet = await createWallet({ provider, privateKey })
+
+// Connect a wallet before using it
+await wallet.connect()
 ```
 
 **Use cases:**
@@ -148,7 +153,7 @@ const autoWallet = createWallet(privateKey, provider)
 - Private key management
 - Transaction signing
 - Browser and Node.js support
-- HD wallet support (coming soon)
+- HD wallets from a mnemonic, with `WalletFactory.fromMnemonic()`
 - Hardware wallet integration (coming soon)
 
 ---
@@ -158,19 +163,19 @@ const autoWallet = createWallet(privateKey, provider)
 **Smart contract layer** - ABI-based contract interactions
 
 ```typescript
-import { Contract, ContractFactory } from '@klever/connect'
+import { Contract, parseKLV } from '@klever/connect'
 
 const contract = new Contract(contractAddress, abi, wallet)
 
 // Call read-only function
-const balance = await contract.call.balanceOf(userAddress)
+const balance = await contract.call('balanceOf', userAddress)
 
 // Invoke state-changing function
-const tx = await contract.invoke.transfer(recipient, parseKLV('50'))
-await tx.wait()
+const { hash } = await contract.invoke('transfer', recipient, parseKLV('50'))
+const tx = await provider.waitForTransaction(hash)
 
-// Listen to events
-const events = await contract.parseEvents(receipt)
+// Read the events it emitted
+const events = contract.parseEvents(tx?.logs)
 ```
 
 **Use cases:**
@@ -190,13 +195,14 @@ const events = await contract.parseEvents(receipt)
 import { crypto, generateKeyPair, verifySignature } from '@klever/connect'
 
 // Generate new key pair
-const keyPair = generateKeyPair()
+const { privateKey, publicKey } = await generateKeyPair()
 
 // Sign data
-const signature = await crypto.sign(data, privateKey)
+const data = new TextEncoder().encode('Hello, Klever!')
+const signature = await crypto.signMessage(data, privateKey)
 
 // Verify signature
-const isValid = verifySignature(data, signature, publicKey)
+const isValid = await verifySignature(data, signature.bytes, publicKey.bytes)
 ```
 
 **Use cases:**
@@ -213,20 +219,21 @@ const isValid = verifySignature(data, signature, publicKey)
 **Encoding layer** - Protocol Buffer encoding/decoding
 
 ```typescript
-import { KleverEncoder, KleverDecoder } from '@klever/connect'
+import { Transaction } from '@klever/connect'
+import { base64Encode } from '@klever/connect-encoding'
 
-const encoder = new KleverEncoder()
-const encoded = encoder.encodeTransaction(transaction)
+// A transaction to its Protocol Buffer bytes, in hex, and back
+const hex = transaction.toHex()
+const decoded = Transaction.fromHex(hex)
 
-const decoder = new KleverDecoder()
-const decoded = decoder.decodeTransaction(encodedData)
+// Transaction data for wallet.sendTransaction(), such as a smart contract call
+const txData = [base64Encode(new TextEncoder().encode('functionName@<hexArg1>'))]
 ```
 
 **Use cases:**
 
 - Protocol Buffer encoding/decoding
 - Transaction serialization
-- Receipt parsing
 - Binary data handling
 
 ---
@@ -235,20 +242,18 @@ const decoded = decoder.decodeTransaction(encodedData)
 
 **React layer** - React hooks and components
 
-```typescript
-import { useBalance, useTransaction, useStaking } from '@klever/connect-react'
+```tsx
+import { parseKLV } from '@klever/connect'
+import { useBalance, useTransaction } from '@klever/connect-react'
 
-function MyComponent() {
-  const { balance, isLoading } = useBalance()
+function MyComponent({ recipient }: { recipient: string }) {
+  const { balance } = useBalance()
   const { sendKLV } = useTransaction()
-  const { freeze, delegate, claim } = useStaking()
 
   return (
     <div>
-      <p>Balance: {formatKLV(balance)} KLV</p>
-      <button onClick={() => sendKLV(recipient, parseKLV('10'))}>
-        Send 10 KLV
-      </button>
+      <p>Balance: {balance?.formatted} KLV</p>
+      <button onClick={() => sendKLV(recipient, parseKLV('10'))}>Send 10 KLV</button>
     </div>
   )
 }
@@ -311,16 +316,18 @@ import { KleverProvider } from '@klever/connect-provider'
 
 ### Bundle Size Comparison
 
-| Package                        | Approximate Size | What's Included          |
-| ------------------------------ | ---------------- | ------------------------ |
-| `@klever/connect-core`         | ~15 KB           | Types, utilities, errors |
-| `@klever/connect-provider`     | ~25 KB           | Network communication    |
-| `@klever/connect-transactions` | ~20 KB           | Transaction building     |
-| `@klever/connect-wallet`       | ~18 KB           | Wallet management        |
-| `@klever/connect-contracts`    | ~22 KB           | Smart contracts          |
-| `@klever/connect-crypto`       | ~30 KB           | Cryptographic operations |
-| `@klever/connect-encoding`     | ~35 KB           | Protocol buffers         |
-| **Full SDK (@klever/connect)** | **~165 KB**      | Everything above         |
+| Package                        | Gzipped     | What's Included                       |
+| ------------------------------ | ----------- | ------------------------------------- |
+| `@klever/connect-core`         | ~6 KB       | Types, utilities, errors              |
+| `@klever/connect-provider`     | ~17 KB      | Network communication                 |
+| `@klever/connect-transactions` | ~13 KB      | Transaction building                  |
+| `@klever/connect-wallet`       | ~10 KB      | Wallet management                     |
+| `@klever/connect-contracts`    | ~18 KB      | Smart contracts                       |
+| `@klever/connect-crypto`       | ~7 KB       | Cryptographic operations              |
+| `@klever/connect-encoding`     | ~38 KB      | Protocol buffers                      |
+| **Full SDK (@klever/connect)** | **~110 KB** | Everything above, and its entry point |
+
+Each size is the package's own code, without third-party dependencies.
 
 **Tree-shaking benefits:**
 Modern bundlers (webpack 5+, Vite, esbuild) can tree-shake unused exports from `@klever/connect`, so you only pay for what you use!
@@ -336,229 +343,149 @@ Here's a complete dApp example showing how all packages work together:
 
 ```typescript
 import {
-  // Provider & Network
-  KleverProvider,
-  NETWORKS,
-
-  // Wallet
-  Wallet,
-  createWallet,
-
-  // Transaction Building
-  TransactionBuilder,
-
-  // Smart Contracts
   Contract,
   ContractFactory,
-
-  // Utilities
-  parseKLV,
-  formatKLV,
-  createLogger,
-
-  // Types
-  KleverAddress,
-  TransactionHash,
-
-  // Errors
   KleverError,
-  TransactionError,
+  KleverProvider,
+  TransactionBuilder,
+  createKleverAddress,
+  createLogger,
+  createWallet,
+  formatKLV,
+  parseKLV,
+  parseUnits,
 } from '@klever/connect'
+import type { ContractABI } from '@klever/connect'
 
 // Enable logging
-const logger = createLogger({ level: 'info' })
+const logger = createLogger('my-dapp', { level: 'info' })
 
 // 1. Setup provider
-const provider = new KleverProvider({
-  network: NETWORKS.testnet,
-  timeout: 30000,
-  retries: 3,
-})
+const provider = new KleverProvider({ network: 'testnet', timeout: 30000 })
 
-// 2. Create wallet (auto-detects browser/node)
-const wallet = createWallet(privateKey, provider)
-const address = await wallet.getAddress()
-
-logger.info(`Wallet address: ${address}`)
+// 2. Create wallet: a NodeWallet in Node.js, a BrowserWallet in a browser
+const wallet = await createWallet({ provider, privateKey })
+await wallet.connect()
+logger.info(`Wallet address: ${wallet.address}`)
 
 // 3. Check balance
-const account = await provider.getAccount(address)
+const account = await provider.getAccount(createKleverAddress(wallet.address))
 logger.info(`Balance: ${formatKLV(account.balance)} KLV`)
 
-// 4. Build and send a simple transfer
-async function sendKLV(to: KleverAddress, amount: bigint) {
-  try {
-    const tx = await TransactionBuilder.create(provider)
-      .sender(address)
-      .transfer({
-        receiver: to,
-        amount,
-      })
-      .build()
+// Wait for a transaction. It can fail on chain, so check its status too
+async function confirm(hash: string) {
+  const tx = await provider.waitForTransaction(hash) // null when it times out
+  if (!tx) throw new Error(`Transaction ${hash} was not confirmed in time`)
+  logger.info(`Transaction ${hash}: ${tx.status} in block ${tx.blockNum}`)
+  return tx
+}
 
-    // Sign and broadcast
-    await tx.sign(wallet.privateKey)
-    const hash = await provider.sendRawTransaction(tx)
-
-    logger.info(`Transaction sent: ${hash}`)
-
-    // Wait for confirmation
-    const receipt = await provider.waitForTransaction(hash)
-    logger.info(`Transaction confirmed in block ${receipt?.blockNum}`)
-
-    return receipt
-  } catch (error) {
-    if (error instanceof TransactionError) {
-      logger.error(`Transaction failed: ${error.message}`)
-    }
-    throw error
-  }
+// 4. Send a simple transfer: the wallet builds, signs and broadcasts it
+async function sendKLV(receiver: string, amount: bigint) {
+  const { hash } = await wallet.transfer({ receiver, amount })
+  return confirm(hash)
 }
 
 // 5. Deploy a smart contract
-async function deployContract(bytecode: string, abi: any, constructorArgs: any[]) {
+async function deployContract(abi: ContractABI, bytecode: string, ...constructorArgs: unknown[]) {
   const factory = new ContractFactory(abi, bytecode, wallet)
-  const contract = await factory.deploy(...constructorArgs)
+  const pending = await factory.deploy(...constructorArgs)
+
+  // The address is only known once the deployment is confirmed
+  const { hash } = pending.deployTransaction as { hash: string }
+  const contract = factory.attach(ContractFactory.getDeployedAddress(await confirm(hash)))
 
   logger.info(`Contract deployed at: ${contract.address}`)
   return contract
 }
 
-// 6. Interact with smart contract
-async function interactWithContract(contractAddress: KleverAddress, contractABI: any) {
-  const contract = new Contract(contractAddress, contractABI, wallet)
+// 6. Interact with a smart contract
+async function interactWithContract(contractAddress: string, abi: ContractABI) {
+  const contract = new Contract(contractAddress, abi, wallet)
 
-  // Read data (no gas cost)
-  const name = await contract.call.name()
-  const totalSupply = await contract.call.totalSupply()
-
+  // Read data (no fee)
+  const name = await contract.call('name')
+  const totalSupply = await contract.call('totalSupply')
   logger.info(`Token: ${name}, Total Supply: ${totalSupply}`)
 
-  // Write data (sends transaction)
-  const transferTx = await contract.invoke.transfer('klv1recipient...', parseKLV('100'))
-
-  const receipt = await transferTx.wait()
+  // Write data (sends a transaction)
+  const { hash } = await contract.invoke('transfer', 'klv1recipient...', parseKLV('100'))
+  const tx = await confirm(hash)
 
   // Parse events
-  const events = await contract.parseEvents(receipt)
-  events.forEach((event) => {
-    logger.info(`Event: ${event.name}`, event.args)
-  })
-
-  return receipt
+  for (const event of contract.parseEvents(tx.logs)) {
+    logger.info(`Event: ${event.identifier}`, event.topics)
+  }
+  return tx
 }
 
 // 7. Advanced: Multi-operation transaction
 async function complexTransaction() {
   const tx = await TransactionBuilder.create(provider)
-    .sender(address)
-    .transfer({
-      receiver: 'klv1recipient1...',
-      amount: parseKLV('50'),
-    })
-    .transfer({
-      receiver: 'klv1recipient2...',
-      amount: parseKLV('30'),
-      assetId: 'MY-TOKEN',
-    })
-    .freeze({
-      amount: parseKLV('100'),
-      assetId: 'KLV',
-    })
+    .sender(wallet.address)
+    .transfer({ receiver: 'klv1recipient1...', amount: parseKLV('50') })
+    .transfer({ receiver: 'klv1recipient2...', amount: parseUnits('30', 6), kda: 'MY-TOKEN' })
+    .freeze({ amount: parseKLV('100'), kda: 'KLV' })
     .build()
 
-  await tx.sign(wallet.privateKey)
-  const hash = await provider.sendRawTransaction(tx)
-
-  return provider.waitForTransaction(hash)
+  const signedTx = await wallet.signTransaction(tx)
+  return confirm(await provider.sendRawTransaction(signedTx))
 }
 
-// 8. Error handling
-async function safeOperation() {
+// 8. Error handling: every SDK error class is a KleverError with a code
+async function main() {
   try {
-    await sendKLV('klv1recipient...', parseKLV('1000'))
+    await sendKLV('klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5', parseKLV('10'))
+    await complexTransaction()
+    logger.info('All operations completed!')
   } catch (error) {
     if (error instanceof KleverError) {
-      switch (error.code) {
-        case 'INSUFFICIENT_FUNDS':
-          logger.error('Not enough KLV')
-          break
-        case 'INVALID_ADDRESS':
-          logger.error('Invalid recipient address')
-          break
-        case 'NETWORK_ERROR':
-          logger.error('Network issue, retrying...')
-          // Implement retry logic
-          break
-        default:
-          logger.error(`Unknown error: ${error.message}`)
-      }
+      // Such as WALLET_ERROR, NETWORK_ERROR or VALIDATION_ERROR
+      logger.error(`${error.code}: ${error.message}`)
+    } else {
+      logger.error('Failed:', error)
     }
   }
 }
 
-// Run the example
-async function main() {
-  try {
-    // Send KLV
-    await sendKLV('klv1fpwjz234gy8aaae3gx0e8q9f52vymzzn3z5q0s5h60pvktzx0n0qwvtux5', parseKLV('10'))
-
-    // Complex transaction
-    await complexTransaction()
-
-    logger.info('All operations completed successfully!')
-  } catch (error) {
-    logger.error('Failed:', error)
-    process.exit(1)
-  }
-}
-
-main()
+await main()
 ```
 
 ### React dApp Example
 
-```typescript
-import { KleverProvider, NETWORKS } from '@klever/connect'
-import { KleverContextProvider, useBalance, useTransaction } from '@klever/connect-react'
+```tsx
+import { parseKLV } from '@klever/connect'
+import { KleverProvider, useBalance, useKlever, useTransaction } from '@klever/connect-react'
 
-// 1. Setup provider
-const provider = new KleverProvider({ network: NETWORKS.testnet })
-
-// 2. Wrap your app
+// 1. Wrap your app
 function App() {
   return (
-    <KleverContextProvider provider={provider}>
+    <KleverProvider config={{ network: 'testnet' }}>
       <DApp />
-    </KleverContextProvider>
+    </KleverProvider>
   )
 }
 
-// 3. Use hooks in components
+// 2. Use hooks in components
 function DApp() {
+  const { connect, isConnected } = useKlever()
   const { balance, isLoading: balanceLoading } = useBalance()
   const { sendKLV, isLoading: txLoading } = useTransaction({
     onSuccess: (receipt) => {
-      console.log('Transaction confirmed:', receipt.hash)
+      console.log('Transaction sent:', receipt.hash)
     },
     onError: (error) => {
       console.error('Transaction failed:', error)
     },
   })
 
-  const handleSend = async () => {
-    await sendKLV('klv1recipient...', parseKLV('10'))
-  }
+  if (!isConnected) return <button onClick={connect}>Connect Wallet</button>
 
   return (
     <div>
       <h1>My Klever dApp</h1>
-      {balanceLoading ? (
-        <p>Loading balance...</p>
-      ) : (
-        <p>Balance: {formatKLV(balance)} KLV</p>
-      )}
-      <button onClick={handleSend} disabled={txLoading}>
+      {balanceLoading ? <p>Loading balance...</p> : <p>Balance: {balance?.formatted} KLV</p>}
+      <button onClick={() => sendKLV('klv1recipient...', parseKLV('10'))} disabled={txLoading}>
         {txLoading ? 'Sending...' : 'Send 10 KLV'}
       </button>
     </div>
@@ -637,16 +564,16 @@ connect-contracts → connect-encoding → connect-crypto → connect-core
 
 The SDK is heavily inspired by ethers.js - you'll feel right at home!
 
-| ethers.js                                | @klever/connect                        | Notes                        |
-| ---------------------------------------- | -------------------------------------- | ---------------------------- |
-| `new ethers.providers.JsonRpcProvider()` | `new KleverProvider()`                 | Similar provider pattern     |
-| `new ethers.Wallet(pk, provider)`        | `new Wallet(pk, provider)`             | Same wallet concept          |
-| `ethers.utils.parseEther('1.0')`         | `parseKLV('1.0')`                      | Parse human-readable amounts |
-| `ethers.utils.formatEther(wei)`          | `formatKLV(amount)`                    | Format to human-readable     |
-| `provider.getBalance(address)`           | `provider.getBalance(address)`         | Same method name             |
-| `wallet.sendTransaction(tx)`             | `wallet.sendTransaction(tx)`           | Same method name             |
-| `contract.balanceOf(address)`            | `contract.call.balanceOf(address)`     | Explicit call vs invoke      |
-| `contract.transfer(to, amount)`          | `contract.invoke.transfer(to, amount)` | Explicit call vs invoke      |
+| ethers.js                                | @klever/connect                           | Notes                                                 |
+| ---------------------------------------- | ----------------------------------------- | ----------------------------------------------------- |
+| `new ethers.providers.JsonRpcProvider()` | `new KleverProvider()`                    | Similar provider pattern                              |
+| `new ethers.Wallet(pk, provider)`        | `new Wallet(provider, pk)`                | The provider comes first; call `connect()` before use |
+| `ethers.utils.parseEther('1.0')`         | `parseKLV('1.0')`                         | Parse human-readable amounts                          |
+| `ethers.utils.formatEther(wei)`          | `formatKLV(amount)`                       | Format to human-readable                              |
+| `provider.getBalance(address)`           | `provider.getBalance(address)`            | Same method name                                      |
+| `wallet.sendTransaction({ to, value })`  | `wallet.transfer({ receiver, amount })`   | `sendTransaction()` takes any contract type           |
+| `contract.balanceOf(address)`            | `contract.call('balanceOf', address)`     | `contract.balanceOf(address)` works too               |
+| `contract.transfer(to, amount)`          | `contract.invoke('transfer', to, amount)` | `contract.transfer(to, amount)` works too             |
 
 **Key Differences:**
 
@@ -659,10 +586,10 @@ const tx = await wallet.sendTransaction({
   gasPrice: ethers.utils.parseUnits('10', 'gwei'),
 })
 
-// @klever/connect - Bandwidth/Energy system (no gas)
-const tx = await wallet.sendTransaction({
-  to: recipient,
-  value: parseKLV('1.0'),
+// @klever/connect - Bandwidth and kApp fees (no gas)
+const tx = await wallet.transfer({
+  receiver: recipient,
+  amount: parseKLV('1.0'),
   // No gas parameters needed!
 })
 ```
@@ -672,7 +599,7 @@ const tx = await wallet.sendTransaction({
 | web3.js                            | @klever/connect                   | Notes                |
 | ---------------------------------- | --------------------------------- | -------------------- |
 | `new Web3(provider)`               | `new KleverProvider()`            | Provider setup       |
-| `web3.eth.accounts.create()`       | `generateKeyPair()`               | Generate new account |
+| `web3.eth.accounts.create()`       | `await generateKeyPair()`         | Generate new account |
 | `web3.eth.getBalance(address)`     | `provider.getBalance(address)`    | Get account balance  |
 | `web3.eth.sendTransaction(tx)`     | `provider.sendRawTransaction(tx)` | Send transaction     |
 | `web3.utils.toWei('1', 'ether')`   | `parseKLV('1')`                   | Parse amounts        |
@@ -683,7 +610,7 @@ const tx = await wallet.sendTransaction({
 | @solana/web3.js                 | @klever/connect                                                      | Notes              |
 | ------------------------------- | -------------------------------------------------------------------- | ------------------ |
 | `new Connection(endpoint)`      | `new KleverProvider({ network })`                                    | Network connection |
-| `Keypair.generate()`            | `generateKeyPair()`                                                  | Generate key pair  |
+| `Keypair.generate()`            | `await generateKeyPair()`                                            | Generate key pair  |
 | `connection.getBalance(pubkey)` | `provider.getBalance(address)`                                       | Get balance        |
 | `transaction.add(instruction)`  | `builder.transfer().freeze()`                                        | Multi-operation tx |
 | `sendAndConfirmTransaction()`   | `provider.waitForTransaction(await provider.sendRawTransaction(tx))` | Send and wait      |
@@ -692,11 +619,11 @@ const tx = await wallet.sendTransaction({
 
 | CosmJS                                      | @klever/connect                               | Notes                |
 | ------------------------------------------- | --------------------------------------------- | -------------------- |
-| `SigningStargateClient.connectWithSigner()` | `new Wallet(pk, provider)`                    | Connect wallet       |
+| `SigningStargateClient.connectWithSigner()` | `new Wallet(provider, pk)`                    | Connect wallet       |
 | `client.signAndBroadcast()`                 | `tx.sign()` + `provider.sendRawTransaction()` | Sign and send        |
-| `MsgSend`                                   | `TransactionBuilder.transfer()`               | Transfer message     |
-| `MsgDelegate`                               | `TransactionBuilder.delegate()`               | Delegate message     |
-| Proto encoding                              | `KleverEncoder`                               | Native proto support |
+| `MsgSend`                                   | `builder.transfer()`                          | Transfer message     |
+| `MsgDelegate`                               | `builder.delegate()`                          | Delegate message     |
+| Proto encoding                              | `builder.buildProto()`                        | Native proto support |
 
 ## Key Features
 
@@ -764,27 +691,23 @@ const tx = await wallet.sendTransaction({
 
 ### API Reference
 
-Full API documentation available at [docs.klever.io/connect](https://docs.klever.io/connect)
+Full API documentation available at [docs.klever.org/javascript-sdk](https://docs.klever.org/javascript-sdk)
 
 ### Examples
 
-Check the [examples/](../../examples) directory for complete working examples:
+See the [examples/](../../examples) directory:
 
-- **basic/** - Simple transfers, balance checks
-- **transactions/** - All transaction types
-- **wallet/** - Key management, signing
-- **contracts/** - Smart contract interactions
-- **staking/** - Delegation and staking
-- **react/** - React integration examples
-- **test-app/** - Complete dApp example
+- **common/** - Flows that run in Node.js and browsers
+- **nodejs/** - Server-side and CLI flows
+- **reactjs/** - React dApps with the browser extension
 
 ## Support & Community
 
-- 📚 [Documentation](https://docs.klever.io/connect)
+- 📚 [Documentation](https://docs.klever.org/javascript-sdk)
 - 💬 [Discord](https://discord.gg/klever)
 - 🐦 [Twitter](https://twitter.com/klever_io)
 - 🐛 [Issue Tracker](https://github.com/klever-io/klever-connect/issues)
-- 📖 [Changelog](../../CHANGELOG.md)
+- 📖 [Changelog](./CHANGELOG.md)
 
 ## Contributing
 

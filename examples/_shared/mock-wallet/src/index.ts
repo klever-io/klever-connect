@@ -42,6 +42,9 @@ import type {
   Signature,
 } from '@klever/connect'
 
+/** Arguments of `sendTransaction()`: the contract, and optional txData and options. */
+type SendTransactionArgs = Parameters<NonNullable<Wallet['sendTransaction']>>
+
 /** Options accepted by the MockWallet constructor. */
 export interface MockWalletOptions {
   /** Address the wallet should report. Defaults to a deterministic test address. */
@@ -61,8 +64,10 @@ export interface MockWalletOptions {
    * Optional override that lets a test fail or succeed deterministically:
    * - returning a hash makes the call succeed with that hash
    * - throwing makes the call fail
+   * It receives every argument of `sendTransaction()`, so a test can assert the
+   * `txData` and options, which `txLog` does not record.
    */
-  onSendTransaction?: (contract: ContractRequestData) => string | Promise<string>
+  onSendTransaction?: (...args: SendTransactionArgs) => string | Promise<string>
   /**
    * Optional provider stub. If not supplied the wallet's `provider` getter
    * returns a no-op stub that throws on every method, so tests fail loudly if
@@ -104,7 +109,7 @@ function stubSignature(): Signature {
  *   - address, publicKey, provider getters
  *   - connect(), disconnect(), isConnected()
  *   - signMessage(message), signTransaction(tx)
- *   - transfer(req), sendTransaction(contract)
+ *   - transfer(req), sendTransaction(contract, txData?, options?)
  *   - broadcastTransaction(tx), broadcastTransactions(txs)
  *   - getBalance(), getNonce()
  *   - on / off / removeAllListeners
@@ -140,7 +145,7 @@ export class MockWallet implements Pick<
   private _nonce: number
   private _listeners = new Map<WalletEvent, Set<WalletEventHandler>>()
   private _txLog: ContractRequestData[]
-  private _onSend?: (contract: ContractRequestData) => string | Promise<string>
+  private _onSend?: (...args: SendTransactionArgs) => string | Promise<string>
 
   constructor(options: MockWalletOptions = {}) {
     if (options.address !== undefined) assertNonEmptyString(options.address, 'options.address')
@@ -213,10 +218,10 @@ export class MockWallet implements Pick<
     } as unknown as ContractRequestData)
   }
 
-  async sendTransaction(contract: ContractRequestData): Promise<TransactionSubmitResult> {
-    this._txLog.push(contract)
+  async sendTransaction(...args: SendTransactionArgs): Promise<TransactionSubmitResult> {
+    this._txLog.push(args[0])
 
-    const hash = this._onSend ? await this._onSend(contract) : `mock-tx-hash-${this._txLog.length}`
+    const hash = this._onSend ? await this._onSend(...args) : `mock-tx-hash-${this._txLog.length}`
 
     const wait = async (): Promise<{ hash: string; status: 'success' }> => ({
       hash,

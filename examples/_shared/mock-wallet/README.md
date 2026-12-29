@@ -37,7 +37,8 @@ new MockWallet({
   balance?: bigint,                                 // default: 1 000 000 000n (1000 KLV)
   nonce?: number,                                   // default: 0
   txLog?: ContractRequestData[],                    // shared log if you want to seed it
-  onSendTransaction?: (c) => string | Promise<string>, // make a call succeed/throw deterministically
+  // make a call succeed/throw deterministically, or assert its txData and options
+  onSendTransaction?: (contract, txData?, options?) => string | Promise<string>,
   provider?: IProvider,                             // inject createMockProvider() if needed
 })
 ```
