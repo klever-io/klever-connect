@@ -263,13 +263,22 @@ describe('transactionBytesToJSON', () => {
     ['field 1 with the wrong wire type', '0a02080108020807'],
     // Group 99 opened and group 100 closed
     ['a group end tag that does not match its start', '0a009b06a406'],
-    // RawData declares 1 byte, but its Sender reads 17 bytes past it
-    ['RawData whose content runs past its length', '0a011212' + '11' + '00'.repeat(17)],
   ])('should reject %s', (_, hex) => {
     const bytes = new Uint8Array(Buffer.from(hex, 'hex'))
 
     expect(() => transactionBytesToJSON(bytes)).toThrow(
       /not a valid encoded transaction: malformed envelope/,
+    )
+  })
+
+  it('should reject RawData whose content runs past its length', () => {
+    // RawData declares 1 byte, but its Sender reads 17 bytes past it
+    const bytes = new Uint8Array(Buffer.from('0a011212' + '11' + '00'.repeat(17), 'hex'))
+
+    // The generated decoder refuses this itself, with no envelope check behind it
+    expect(() => Transaction.decode(bytes)).toThrow(RangeError)
+    expect(() => transactionBytesToJSON(bytes)).toThrow(
+      /^Bytes are not a valid encoded transaction$/,
     )
   })
 
