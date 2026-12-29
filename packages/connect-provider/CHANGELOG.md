@@ -1,5 +1,15 @@
 # @klever/connect-provider
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [250d265]
+- Updated dependencies [db10237]
+  - @klever/connect-encoding@0.2.1
+  - @klever/connect-core@0.2.0
+  - @klever/connect-crypto@0.2.2
+
 ## 0.3.0
 
 ### Minor Changes
