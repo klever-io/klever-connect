@@ -1,5 +1,45 @@
 # @klever/connect-transactions
 
+## 0.3.0
+
+### Minor Changes
+
+- db10237: Every wallet builds a transaction the same way: `TransactionBuilder` through the provider. `BrowserWallet` in extension mode now uses the extension only to sign.
+  
+  **Before:** in extension mode, `BrowserWallet` built and broadcast through the extension, and `sendTransaction()` sent the extension only 24 whitelisted fields. A vote lost `proposalId` and `type`, a claim lost `claimType`. A bigint amount threw in the extension, and a string amount was refused by the node. `buildTransaction()` returned the node's plain object instead of a `Transaction`. In every other wallet, `sendTransaction()` had no way to send a smart contract call's data: the invoke went out with no function name.
+  
+  **Now:**
+  
+  - `buildTransaction(contracts, txData?, options?)` is on every wallet (`BaseWallet`). `txData` entries are base64 and reach the node as those exact bytes, text or not. `options` takes `nonce`, `kdaFee` (an asset ID) and `permissionId`.
+  - `sendTransaction(contract, txData?, options?)` builds with `buildTransaction()`, signs with `signTransaction()` and broadcasts with `broadcastTransaction()`. `transfer()` sends through it.
+  - A smart contract invoke without call data is refused before it is built. An empty `txData` sends no data, the same as leaving it out.
+  - `kdaFee: 'KLV'` pays the fees in KLV in any case (`'klv'` too), where `'klv'` used to reach the node as an unknown asset ID. `TransactionBuilder.kdaFee()` refuses KLV in any case.
+  - In extension mode, transactions are built and broadcast through the provider, and the extension signs them. A provider on a chain other than mainnet (108) or testnet (109) is refused before building, since the extension signs only those. The provider must be on the signing account's network; the extension refuses to sign for the other one.
+  - `TransactionBuilder` refuses a smart contract next to other contracts in one transaction, as the node does.
+  - `function`/`args` on a smart contract, and `data` on other contracts, still work in `sendTransaction()`, in every wallet, and warn once: pass `txData` instead. Passing both throws. `data` is read as base64: plain text throws, unless it is also valid base64 (`memo` is), and then the bytes it decodes to are sent. An empty `data` is ignored.
+  - `sendTransaction()` and `transfer()` throw a build or signing error as it is ("Failed to build transaction: …"). "Failed to send transaction: …" is now only for what fails after that, such as the broadcast.
+  - `BrowserWallet.buildTransfer()` is deprecated: use `buildTransaction()` and `signTransaction()`.
+  - `TransactionBuilder.data()` takes `Uint8Array` entries as well as strings.
+  - `useTransaction().sendTransaction(contract, txData?, options?)` passes both on to the wallet.
+
+### Patch Changes
+
+- 2abb252: `BrowserWallet.buildTransaction()` in private key mode now sends `txData` and `options.kdaFee` to the node.
+  
+  **Before:** without the extension, `buildTransaction(contracts, txData, { kdaFee })` built the transaction from the contracts, the sender and the nonce only. A memo or smart contract call data in `txData` was dropped without an error, and the fee was paid in KLV instead of the asset asked for. Extension mode already passed both on.
+  
+  **Now:**
+  
+  - `txData` reaches the node exactly as in extension mode: each entry is base64-encoded, as the extension takes it, and is sent as is. In private key mode an entry must decode to UTF-8 text (smart contract calls such as `func@args` and text memos do); any other entry, such as plain text that was not base64-encoded, is refused with an error instead of being sent altered.
+  - `options.kdaFee` makes the transaction pay its fees in that asset. `'KLV'` keeps the fees in KLV, as the node reads it.
+  - `TransactionBuilder.kdaFee()` takes the asset ID alone, `kdaFee({ kda: 'KFI' })`, since `build()` sends only the asset ID and the node computes the amount. `buildProto()` still needs `amount` and throws without it.
+- Updated dependencies [250d265]
+- Updated dependencies [db10237]
+  - @klever/connect-encoding@0.2.1
+  - @klever/connect-core@0.2.0
+  - @klever/connect-crypto@0.2.2
+  - @klever/connect-provider@0.3.1
+
 ## 0.2.0
 
 ### Minor Changes

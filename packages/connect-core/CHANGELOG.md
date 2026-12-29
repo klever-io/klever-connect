@@ -1,5 +1,18 @@
 # @klever/connect-core
 
+## 0.2.0
+
+### Minor Changes
+
+- db10237: The `TXType` constants have literal types. `{ contractType: TXType.Transfer, receiver, amount }` now type-checks as a `ContractRequestData`; before, every constant was typed `number`, and it needed a cast.
+  
+  The values are the same. Two things no longer compile: assigning a plain `number` to `TXTypeValue`, and giving another constant to a variable declared as `let type = TXType.Transfer`. Declare that variable as `TXTypeValue`.
+
+### Patch Changes
+
+- Updated dependencies [250d265]
+  - @klever/connect-encoding@0.2.1
+
 ## 0.1.5
 
 ### Patch Changes
