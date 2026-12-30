@@ -340,6 +340,8 @@ export class TransactionBuilder {
    * - A string is sent as its UTF-8 bytes, a `Uint8Array` as it is, by every build method
    *   (`buildRequest()` and `build()` base64-encode them for the node)
    * - Use bytes for data that is not text
+   * - The bytes are copied when the transaction is built: changing a `Uint8Array` after that
+   *   doesn't change the transaction, changing it between `.data()` and the build does
    *
    * @param data - Entries of text or bytes, such as `['transfer@<hexArg>']`
    * @returns This builder instance for chaining
