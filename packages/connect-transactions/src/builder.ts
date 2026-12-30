@@ -1520,9 +1520,13 @@ function isKlv(assetId: string): boolean {
   return assetId.toUpperCase() === 'KLV'
 }
 
-/** A data entry's bytes: a string's UTF-8 bytes, or the bytes as given. */
+/**
+ * A data entry's bytes: a string's UTF-8 bytes, or a copy of the bytes given, so a
+ * later change to the caller's array doesn't reach the transaction. Not `slice()`:
+ * on a Node `Buffer` it shares the memory.
+ */
 function dataBytes(entry: string | Uint8Array): Uint8Array {
-  return typeof entry === 'string' ? new TextEncoder().encode(entry) : entry
+  return typeof entry === 'string' ? new TextEncoder().encode(entry) : new Uint8Array(entry)
 }
 
 /**

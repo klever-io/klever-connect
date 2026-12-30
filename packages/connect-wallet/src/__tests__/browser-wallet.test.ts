@@ -554,6 +554,20 @@ describe('BrowserWallet', () => {
       },
     )
 
+    it.each(['extension', 'privateKey'] as const)(
+      'should send txData next to an empty data array in %s mode',
+      async (mode) => {
+        const wallet = await connect(mode)
+
+        await wallet.sendTransaction(
+          { contractType: 0, receiver: KLEVER_ADDRESS, amount: 1, data: [] } as never,
+          ['bWVtbw=='],
+        )
+
+        expect(buildRequest()?.data).toEqual(['bWVtbw=='])
+      },
+    )
+
     it('should refuse call data both on the contract and in txData', async () => {
       const wallet = await connect('extension')
 
