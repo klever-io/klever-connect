@@ -340,6 +340,8 @@ export class TransactionBuilder {
    * - A string is sent as its UTF-8 bytes, a `Uint8Array` as it is, by every build method
    *   (`buildRequest()` and `build()` base64-encode them for the node)
    * - Use bytes for data that is not text
+   * - The bytes are copied when the transaction is built: changing a `Uint8Array` after that
+   *   doesn't change the transaction, changing it between `.data()` and the build does
    *
    * @param data - Entries of text or bytes, such as `['transfer@<hexArg>']`
    * @returns This builder instance for chaining
@@ -1520,9 +1522,13 @@ function isKlv(assetId: string): boolean {
   return assetId.toUpperCase() === 'KLV'
 }
 
-/** A data entry's bytes: a string's UTF-8 bytes, or the bytes as given. */
+/**
+ * A data entry's bytes: a string's UTF-8 bytes, or a copy of the bytes given, so a
+ * later change to the caller's array doesn't reach the transaction. Not `slice()`:
+ * on a Node `Buffer` it shares the memory.
+ */
 function dataBytes(entry: string | Uint8Array): Uint8Array {
-  return typeof entry === 'string' ? new TextEncoder().encode(entry) : entry
+  return typeof entry === 'string' ? new TextEncoder().encode(entry) : new Uint8Array(entry)
 }
 
 /**

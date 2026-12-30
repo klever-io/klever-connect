@@ -538,19 +538,38 @@ describe('BrowserWallet', () => {
       expect(buildRequest()?.contracts[0]).not.toHaveProperty('data')
     })
 
-    it.each(['extension', 'privateKey'] as const)(
-      'should ignore an empty data field in %s mode',
-      async (mode) => {
+    it.each([
+      ['string', 'extension', ''],
+      ['string', 'privateKey', ''],
+      ['array', 'extension', []],
+      ['array', 'privateKey', []],
+    ] as const)(
+      'should send no data for an empty data %s on the contract in %s mode',
+      async (_, mode, data) => {
         const wallet = await connect(mode)
 
         await wallet.sendTransaction({
           contractType: 0,
           receiver: KLEVER_ADDRESS,
           amount: 1,
-          data: '',
+          data,
         } as never)
 
         expect(buildRequest()).not.toHaveProperty('data')
+      },
+    )
+
+    it.each(['extension', 'privateKey'] as const)(
+      'should send txData next to an empty data array in %s mode',
+      async (mode) => {
+        const wallet = await connect(mode)
+
+        await wallet.sendTransaction(
+          { contractType: 0, receiver: KLEVER_ADDRESS, amount: 1, data: [] } as never,
+          ['bWVtbw=='],
+        )
+
+        expect(buildRequest()?.data).toEqual(['bWVtbw=='])
       },
     )
 

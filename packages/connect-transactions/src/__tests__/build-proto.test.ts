@@ -200,6 +200,20 @@ describe('buildProto() encoding', () => {
     expect(tx.RawData?.Contract?.map((c) => c.Type ?? 0)).toEqual([0, 4, 8])
   })
 
+  it.each([
+    ['Uint8Array', Uint8Array.from([1, 2, 3])],
+    ['Buffer', Buffer.from([1, 2, 3])],
+  ])('should keep its own copy of %s data', (_, bytes) => {
+    const tx = TransactionBuilder.create()
+      .transfer({ receiver: RECEIVER, amount: 1 })
+      .data([bytes])
+      .buildProto(base)
+
+    bytes.fill(0)
+
+    expect([...tx.RawData!.Data![0]!]).toEqual([1, 2, 3])
+  })
+
   it('should encode a deploy without an address and a call value by asset', () => {
     const tx = TransactionBuilder.create()
       .smartContract({ scType: 1, callValue: { KLV: 10n } })

@@ -50,7 +50,7 @@ function legacyCallData(
     rest = others
   } else {
     const { data, ...others } = fields
-    if (!data) return undefined
+    if (!data || (Array.isArray(data) && data.length === 0)) return undefined
     txData = (Array.isArray(data) ? data : [data]) as string[]
     rest = others
   }
